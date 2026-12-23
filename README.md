@@ -18,7 +18,7 @@ On Windows, double-click `start.bat`. It opens Suraj's page in the browser. Or t
 
     python parking.py          prints the answer from data.csv
     python app.py              the website, on this computer only
-    python app.py --share      the website, for phones on the same Wi-Fi
+    python app.py --share      the website, so Suraj can also open it on a phone on the same Wi-Fi
     python app.py --demo       try it with made-up bikes, kept away from data.csv
     python test_parking.py     runs the tests
 
@@ -39,9 +39,6 @@ department's colour without being asked.
 3. If the student wants another spot, Suraj taps an empty one on the map first.
 4. When a bike leaves, Suraj taps it on the map, enters how many bikes were moved and how
    long the student waited, and taps "Bike out".
-
-Students can also use their own phone at `/student`. They get a spot, and if they are blocked
-they can call Suraj. It shows at the top of his page within about 5 seconds.
 
 ## How it picks a spot
 
@@ -102,6 +99,8 @@ later moved 1.1.
 
 ## What it gets wrong
 
+- **Suraj has not used it at the gate yet.** That needs the college's permission, which I do not have.
+  So nothing here proves that it reduces blocked bikes. A small trial would be the next step.
 - **Row sizes are estimates by eye**, not a count of real bikes.
 - **Where the exit and the rows are is assumed**, not checked: the exit is level with row B, row D is
   next to it and row E is at the far end. The exit row and row sizes can be changed on the Settings page.

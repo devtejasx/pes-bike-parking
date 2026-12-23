@@ -92,11 +92,14 @@ Then I asked each of them about their own trip that day. Those are the 20 rows i
   - Parking near the exit did not help: 3.7 bikes moved on average, against 2.7 for people inside.
 - What is missing or doubtful:
   - It is one day and only my friends, so it is a small and uneven sample.
-  - In 12 rows the waiting time is longer than the gap between planned and actual leaving. Some
-    riders may have given the time they left class, not the time they left the parking.
+  - In 12 rows the waiting time is longer than the gap between planned and actual leaving. This is
+    possible, because riders can go to their bike earlier than they planned. For example, the rider in
+    row 15 planned to leave at 2:30, was at the bike by about 2:15, waited 14 minutes and was out at 2:30.
+    I worked this out for all 19 rows with a waiting time, counting "left" as out of the parking. In 18
+    of them the rider reached the bike after class ended. Row 2 is off by 5 minutes.
   - Row 14 has no waiting time and row 2's parking time was hard to read on my paper.
   - Row sizes are estimates by eye. The order of the rows and the exit position are assumed.
   - The tool draws both floors the same, but part of the first floor is open and has no painted spots
     that I can see.
   - Neither photo clearly shows a blocked bike.
-  - Suraj has not seen the gate sign yet.
+  - Suraj has not used the tool or the gate sign. That needs the college's permission first.
