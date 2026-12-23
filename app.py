@@ -8,6 +8,7 @@ import socket
 import sys
 import threading
 import time
+import webbrowser
 from datetime import datetime
 from html import escape
 from http.cookies import SimpleCookie
@@ -463,7 +464,10 @@ if __name__ == "__main__":
     print(f"Students: http://{address}:{PORT}")
     print(f"Suraj:    http://{address}:{PORT}/gate   PIN: {get_pin()}")
     print("Press Ctrl+C to stop.", flush=True)
+    server = ThreadingHTTPServer(("0.0.0.0" if share else "127.0.0.1", PORT), Handler)
+    if "--open" in sys.argv:
+        webbrowser.open(f"http://localhost:{PORT}/gate")
     try:
-        ThreadingHTTPServer(("0.0.0.0" if share else "127.0.0.1", PORT), Handler).serve_forever()
+        server.serve_forever()
     except KeyboardInterrupt:
         pass

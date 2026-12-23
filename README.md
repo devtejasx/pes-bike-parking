@@ -5,11 +5,15 @@ blocked because people who leave late park in the way of people who leave early.
 The tool gives each bike a row based on when it will leave, and lets a blocked
 student call Suraj from their phone.
 
-I spoke to Suraj on 22 December 2026.
+I spoke to Suraj on 22 December 2026. He said students whose classes end late park
+near the exit, and students whose classes end earlier park far inside. So the people
+who leave first are stuck behind the people who leave last. The tool turns this around.
 
 ## Run it
 
 Needs Python 3 and nothing else.
+
+On Windows, double-click `start.bat`. It opens Suraj's page in the browser. Or type:
 
     python parking.py          prints the answer from data.csv
     python app.py              the website, on this computer only
