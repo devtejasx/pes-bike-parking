@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import parking
 
-PORT = 8000
+PORT = 8130
 PIN_FILE = os.path.join(parking.FOLDER, "pin.txt")
 SESSIONS = set()               # guards who are signed in, until the app restarts
 DATA_LOCK = threading.Lock()   # one change at a time, so two bikes cannot clash
