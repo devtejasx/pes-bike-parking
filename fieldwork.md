@@ -1,7 +1,5 @@
 # Fieldwork
 
-Lines marked TO FILL can only come from being there. Leave one blank rather than guess.
-
 ## The place
 
 Two-wheeler parking, PES University, Bangalore.
@@ -14,6 +12,7 @@ Two-wheeler parking, PES University, Bangalore.
 ![Bike parking at PES University](photos/parking-1.jpg)
 
 - Taken on: 23 December 2026, about 5:30 PM
+- Which floor: first floor
 - What it shows: an open parking area in front of a covered one, both with many bikes.
   In the open area bikes face different ways, and I can see no painted spots there.
 - Classes end by 4 PM, but many bikes are still here at 5:30 PM. So people do not always leave
@@ -25,11 +24,14 @@ Two-wheeler parking, PES University, Bangalore.
 ![Inside the covered parking](photos/parking-2.jpg)
 
 - Taken on: 23 December 2026, about 5:30 PM
-- Which floor: TO FILL
+- Which floor: ground floor
 - What it shows: inside the covered parking. Yellow lines mark a lane down the middle, and
   white lines divide the spots on both sides. No spot numbers can be seen. There are bikes
   along both walls and in the middle, and many spots near the camera are empty.
 - The photo is blurred because the phone moved.
+
+Both photos are from about the same time. The first floor was packed, while this part of the ground
+floor had many empty spots. So the problem is not only a lack of space.
 
 ## Conversation
 
@@ -94,5 +96,7 @@ Then I asked each of them about their own trip that day. Those are the 20 rows i
     riders may have given the time they left class, not the time they left the parking.
   - Row 14 has no waiting time and row 2's parking time was hard to read on my paper.
   - Row sizes are estimates by eye. The order of the rows and the exit position are assumed.
+  - The tool draws both floors the same, but part of the first floor is open and has no painted spots
+    that I can see.
   - Neither photo clearly shows a blocked bike.
   - Suraj has not seen the gate sign yet.
