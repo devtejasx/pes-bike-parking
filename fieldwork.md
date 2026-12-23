@@ -6,8 +6,8 @@ Lines marked TO FILL can only come from being there. Leave one blank rather than
 
 Two-wheeler parking, PES University, Bangalore.
 
-- Date and time I was there: 23 December 2026, about 5:30 PM. How long I stayed: TO FILL
-- Where I stood: TO FILL
+- Date and time I was there: 23 December 2026, about 5:30 PM. I stayed about 1 to 2 hours.
+- Where I stood: near the bike parking, watching how students moved their bikes in and out.
 
 ## Photo 1
 
