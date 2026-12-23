@@ -1,10 +1,8 @@
-# My second AI chat: the bike parking tool
+# AI chat: the bike parking tool
 
-Copied from my other chat on 23 December 2026. It has what I typed and what the AI answered.
+Copied on 23 December 2026. It has what I typed and what the AI answered.
 Tool output is left out. The AI's name, my friends' names, email addresses, PINs, folder names and a
 few personal lines are hidden, and each place is marked in [brackets].
-
-The chat where the very first version was built can't be opened any more, so it is not here.
 
 ## AI (23 Dec 2026, 19:52)
 
