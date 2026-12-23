@@ -41,7 +41,7 @@ Three things Suraj said:
 
 1. There is no order in the parking. People from every department park anywhere.
 2. It is very chaotic when students take their bikes out.
-3. TO FILL
+3. Students always argue with each other at that time, because their bikes are stuck.
 
 One thing that surprised me: until now, nobody has built any system to manage this.
 
