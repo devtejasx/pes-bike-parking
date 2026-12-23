@@ -119,4 +119,4 @@ later moved 1.1.
 
 ## Video
 
-TO ADD: link to the 3-minute recording.
+[Watch the 3-minute video](https://www.loom.com/share/cfea4524013b4c2ca710b4f04c875dce)
