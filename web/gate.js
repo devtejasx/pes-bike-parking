@@ -1,0 +1,70 @@
+// The guard's screen. Every button still works without this file, it only saves taps.
+const $ = id => document.getElementById(id);
+const inForm = $("in-form"), outForm = $("out-form"), readout = $("readout");
+const hint = readout.textContent;
+
+// Choosing a department also chooses the time its class ends.
+inForm.addEventListener("change", e => {
+  const box = e.target, other = inForm.elements.other_time;
+  const times = [...inForm.querySelectorAll("[name=planned_out]")];
+  if (box.name === "department") {
+    other.value = "";
+    times.forEach(t => t.checked = t.value === box.dataset.usual);
+  }
+  if (box.name === "planned_out") other.value = "";
+  if (box.name === "other_time" && box.value) times.forEach(t => t.checked = false);
+  other.required = !times.some(t => t.checked);  // class is already over, so a time must be typed
+});
+
+// Tap an empty spot to choose it by hand. Tap a parked bike when it is leaving.
+let chosen = "";
+function choose(spot) {
+  chosen = inForm.elements.spot.value = spot;
+  $("chosen").hidden = !spot;
+  $("chosen").textContent = spot ? "Chosen by hand: " + spot : "";
+  if (spot) {
+    const clear = Object.assign(document.createElement("button"), { type: "button", textContent: "Clear" });
+    clear.onclick = () => choose("");
+    $("chosen").append(clear);
+  }
+  mark();
+}
+function mark() {
+  document.querySelectorAll("#map .picked").forEach(i => i.classList.remove("picked"));
+  const spot = $("mode-out").checked ? outForm.elements.spot.value : chosen;
+  if (spot) document.querySelector(`#map [data-spot="${CSS.escape(spot)}"]`)?.classList.add("picked");
+}
+$("map").addEventListener("click", e => {
+  const { spot, bike } = e.target.dataset;
+  if (!spot) return;
+  $(bike ? "mode-out" : "mode-in").checked = true;
+  if (bike) {
+    outForm.elements.spot.value = spot;
+    $("leaving").textContent = bike;
+    mark();
+  } else choose(spot === chosen ? "" : spot);
+});
+for (const id of ["mode-in", "mode-out"]) $(id).addEventListener("change", mark);
+outForm.elements.spot.addEventListener("input", () => $("leaving").textContent = "");
+$("map").addEventListener("mouseover", e => {
+  const { spot, bike } = e.target.dataset;
+  readout.textContent = spot ? `${spot}: ${bike || "empty"}` : hint;
+});
+$("map").addEventListener("mouseleave", () => readout.textContent = hint);
+
+// Every 5 seconds, refresh the alerts and the map but not the boxes being typed in.
+setInterval(async () => {
+  try {
+    const answer = await fetch(location.pathname + location.search);
+    const fresh = new DOMParser().parseFromString(await answer.text(), "text/html");
+    if (!fresh.getElementById("map")) { location = "/login"; return; }
+    for (const id of ["alerts", "map", "leaving-table"]) {
+      const now = $(id), next = fresh.getElementById(id);
+      if (now.dataset.last !== next.innerHTML) { now.innerHTML = now.dataset.last = next.innerHTML; }
+    }
+    if (chosen && document.querySelector(`#map [data-spot="${chosen}"]`)?.dataset.bike) choose("");
+    mark();
+    const waiting = document.querySelectorAll("#alerts .alert").length;
+    document.title = (waiting ? `(${waiting} blocked) ` : "") + "PES bike parking";
+  } catch { document.title = "NOT CONNECTED"; }
+}, 5000);

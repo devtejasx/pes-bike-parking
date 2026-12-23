@@ -2,6 +2,7 @@
 import csv
 import json
 import os
+import re
 import secrets
 from datetime import datetime
 from statistics import median_low
@@ -18,88 +19,112 @@ DEPARTMENTS = {
     "Law": "16:00",
 }
 
-FLOORS = ["G", "F1"]  # ground floor, first floor
-HORIZONTAL_ROWS = 3
-HORIZONTAL_CAPACITY = 60  # "almost 60" by eye, not counted yet
-VERTICAL_ROWS = 2
-VERTICAL_CAPACITY = 20
+FLOORS = {"G": "Ground floor", "F": "First floor"}
+
+# How many bikes fit in each row, by eye, not counted yet. The same on both floors.
+#
+#         D  AAAAAAAAAAAAAAAAAAAA  E
+#   EXIT  D  BBBBBBBBBBBBBBBBBBBB  E      spot 1 of A, B and C is at the exit side
+#         D  CCCCCCCCCCCCCCCCCCCC  E      spot 1 of D and E is at the top
+#
+ROW_SIZES = {"A": 60, "B": 60, "C": 60, "D": 20, "E": 20}
+
+# Which row is level with the exit: A, B or C. ASSUMPTION, NOT CHECKED YET.
+EXIT_ROW = "B"
 
 MIN_ENTRIES = 20  # the report warns when there are fewer than this
 MIN_TO_LEARN = 3  # real leaving times needed before we trust them over the timetable
 
 
-def make_rows():
-    """Every row as (name, capacity), NEAREST THE EXIT FIRST.
-
-    Both floors are equally near the one gate, which is both entry and exit, so
-    each row is followed by the same row on the other floor.
-    ASSUMPTION, NOT CHECKED YET: on each floor the order is H1, V1, H2, V2, H3.
-    """
-    rows = []
-    for n in range(1, HORIZONTAL_ROWS + 1):
-        rows += [(f"{floor}-H{n}", HORIZONTAL_CAPACITY) for floor in FLOORS]
-        if n <= VERTICAL_ROWS:
-            rows += [(f"{floor}-V{n}", VERTICAL_CAPACITY) for floor in FLOORS]
-    return rows
+def distance(row, number, sizes):
+    """How far a spot is from the exit, counted in bike widths: along, plus up or down."""
+    height = max(sizes["D"], sizes["E"], 3)
+    level = {"A": 1, "B": (height + 1) / 2, "C": height}
+    if row == "D":
+        along, up = 0, number
+    elif row == "E":
+        along, up = max(sizes["A"], sizes["B"], sizes["C"]) + 1, number
+    else:
+        along, up = number, level[row]
+    return along + abs(up - level[EXIT_ROW])
 
 
-ROWS = make_rows()
-TOTAL = sum(capacity for _, capacity in ROWS)
+def make_spots():
+    """Every spot name, NEAREST THE EXIT FIRST. Both floors are equally near the one gate."""
+    spots = []
+    for floor in FLOORS:
+        sizes = {row: SIZES[f"{floor}-{row}"] for row in ROW_SIZES}
+        for row, size in sizes.items():
+            spots += [(distance(row, n, sizes), f"{floor}-{row}{n:02d}") for n in range(1, size + 1)]
+    return [name for _, name in sorted(spots, key=lambda spot: spot[0])]
+
+
+SIZES = {f"{floor}-{row}": size for floor in FLOORS for row, size in ROW_SIZES.items()}
+SPOTS = make_spots()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FOLDER = os.environ.get("PARKING_FOLDER", HERE)
-DATA_FILE = os.path.join(FOLDER, "data.csv")
-SETTINGS_FILE = os.path.join(FOLDER, "settings.json")
 
 
-def use_settings(departments, rows):
-    global DEPARTMENTS, ROWS, TOTAL
-    DEPARTMENTS = dict(departments)
-    ROWS = [(name, capacity) for name, capacity in rows]
-    TOTAL = sum(capacity for _, capacity in ROWS)
+def use_folder(folder):
+    """Where data.csv, settings.json and pin.txt live. The demo and the tests use another one."""
+    global FOLDER, DATA_FILE, SETTINGS_FILE, PIN_FILE
+    FOLDER = folder
+    DATA_FILE = os.path.join(folder, "data.csv")
+    SETTINGS_FILE = os.path.join(folder, "settings.json")
+    PIN_FILE = os.path.join(folder, "pin.txt")
+
+
+use_folder(os.environ.get("PARKING_FOLDER", HERE))
+clock = datetime.now  # the demo replaces this
+
+
+def use_settings(departments, sizes, exit_row):
+    global DEPARTMENTS, SIZES, EXIT_ROW, SPOTS
+    DEPARTMENTS, SIZES, EXIT_ROW = dict(departments), dict(sizes), exit_row
+    SPOTS = make_spots()
 
 
 def load_settings():
     if os.path.exists(SETTINGS_FILE):
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
-        use_settings(saved["departments"], saved["rows"])
+        use_settings(saved["departments"], saved["sizes"], saved["exit_row"])
 
 
-def save_settings(department_text, row_text, now=None):
-    """Each box has one item per line: 'BTech 13:15' and 'G-H1 60'."""
-    departments, rows = {}, {}
-    for line in department_text.splitlines():
-        if line.strip():
-            name, _, time = line.strip().rpartition(" ")
-            name = name.strip()
-            if not name or name in departments:
-                raise ValueError(f"Check this department line: {line.strip()}")
-            departments[name] = clean_time(time, f"Time for {name}")
-    for line in row_text.splitlines():
-        if line.strip():
-            name, _, capacity = line.strip().rpartition(" ")
-            name = name.strip()
-            if not name or name in rows or not capacity.isdecimal() or int(capacity) < 1:
-                raise ValueError(f"Check this row line: {line.strip()}")
-            rows[name] = int(capacity)
-    if not departments or not rows:
-        raise ValueError("At least one department and one row are needed")
-    today = (now or datetime.now()).strftime("%Y-%m-%d")
-    for e in parked_now(load(), today):
-        if e["row"] not in rows:
-            raise ValueError(f"{e['row']} still has bikes in it, so it cannot be removed")
-        if e["department"] not in departments:
+def save_settings(departments, sizes, exit_row, now=None):
+    """departments is [(name, time)], sizes is {"G-A": "60", ...}. A row with 0 is closed."""
+    times, counts = {}, {}
+    for name, time in departments:
+        name = name.strip()
+        if name:
+            if name in times:
+                raise ValueError(f"{name} is there twice")
+            times[name] = clean_time(time, f"Time for {name}")
+    for row in SIZES:
+        text = str(sizes.get(row, "")).strip()
+        if not text.isdecimal() or int(text) > 99:
+            raise ValueError(f"Row {row} must be a number from 0 to 99")
+        counts[row] = int(text)
+    if not times or not sum(counts.values()):
+        raise ValueError("At least one department and one spot are needed")
+    if exit_row not in ("A", "B", "C"):
+        raise ValueError("Choose which row is level with the exit")
+    for e in parked_now(load(), (now or clock()).strftime("%Y-%m-%d")):
+        row, number = e["spot"][:3], int(e["spot"][3:])
+        if number > counts.get(row, 0):
+            raise ValueError(f"{e['spot']} still has a bike in it, so it cannot be removed")
+        if e["department"] not in times:
             raise ValueError(f"{e['department']} still has bikes parked, so it cannot be removed")
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump({"departments": departments, "rows": list(rows.items())}, f, indent=2)
-    use_settings(departments, rows.items())
+        json.dump({"departments": times, "sizes": counts, "exit_row": exit_row}, f, indent=2)
+    use_settings(times, counts, exit_row)
 
 # ---------- STORAGE ----------
 
-COLUMNS = ["id", "date", "department", "suggested_row", "row", "time_in",
+COLUMNS = ["id", "date", "department", "suggested_spot", "spot", "time_in",
            "planned_out", "blocked_at", "actual_out", "bikes_moved",
            "wait_minutes", "source", "code"]
+# spot is like F-B09: first floor, row B, spot 9. For riders it is near, middle or far.
 # source is "gate" (logged live with this tool) or "rider" (a rider's reply)
 # code is the secret part of a student's ticket link. It is wiped when they leave.
 
@@ -149,6 +174,7 @@ def save(entries):
 
 # ---------- CHECKING INPUT ----------
 
+RIDER_PLACES = ("near", "middle", "far")
 MAX_COUNT = 300  # more bikes moved, or minutes waited, than this is a typing mistake
 
 
@@ -183,15 +209,17 @@ def check_row(e):
         day = datetime.strptime(e["date"], "%Y-%m-%d")
     except ValueError:
         raise ValueError(f"date '{e['date']}' must look like 2026-12-23")
-    if day.date() > datetime.now().date():
+    if day.date() > clock().date():
         raise ValueError("date is in the future")
     e["date"] = day.strftime("%Y-%m-%d")
     if e["department"] not in DEPARTMENTS:
         raise ValueError(f"unknown department '{e['department']}'")
-    if not e["row"]:
-        raise ValueError("row is missing")
     if e["source"] not in ("gate", "rider"):
         raise ValueError("source must be gate or rider")
+    if e["source"] == "gate" and not re.fullmatch(r"[GF]-[A-E]\d\d", e["spot"]):
+        raise ValueError(f"spot '{e['spot']}' must look like F-B09")
+    if e["source"] == "rider" and e["spot"] not in RIDER_PLACES:
+        raise ValueError("spot for a rider must be near, middle or far")
     e["time_in"] = clean_time(e["time_in"], "time_in")
     e["planned_out"] = clean_time(e["planned_out"], "planned_out")
     for name in ("actual_out", "blocked_at"):
@@ -212,12 +240,14 @@ def leaving_times(entries):
     """When each department really leaves.
 
     Uses the middle real leaving time once there are enough of them.
-    Until then it uses the finishing time from the settings.
+    Until then it uses the finishing time from the settings. Today is left out,
+    because the first bikes to leave today are only the early ones.
     """
+    today = clock().strftime("%Y-%m-%d")
     times = {}
     for name, timetable in DEPARTMENTS.items():
         real = [e["actual_out"] for e in entries
-                if e["department"] == name and e["actual_out"]]
+                if e["department"] == name and e["actual_out"] and e["date"] != today]
         times[name] = median_low(real) if len(real) >= MIN_TO_LEARN else timetable
     return times
 
@@ -229,42 +259,62 @@ def parked_now(entries, today):
             if e["source"] == "gate" and e["date"] == today and not e["actual_out"]]
 
 
-def count_by_row(entries, today):
-    counts = {name: 0 for name, _ in ROWS}
-    for e in parked_now(entries, today):
-        if e["row"] in counts:
-            counts[e["row"]] += 1
-    return counts
+def taken_spots(entries, today):
+    """{spot: entry} for every bike parked now."""
+    return {e["spot"]: e for e in parked_now(entries, today)}
 
 
-def start_row(leaving, usual=None):
-    """Where a bike leaving at this time should start looking for space.
+def zones(usual=None):
+    """[(leaving time, index of its first spot in SPOTS)], nearest the exit first.
 
-    The parking is cut into equal parts, one per department leaving time.
+    The spots are cut into equal parts, one per department leaving time.
     The earliest leaving time gets the part nearest the exit.
     """
     times = sorted(set((usual or DEPARTMENTS).values()))
-    earlier = sum(1 for t in times if t < leaving)
-    part = min(earlier, len(times) - 1)
-    target_space = part * TOTAL // len(times)
-
-    passed = 0
-    for index, (_, capacity) in enumerate(ROWS):
-        passed += capacity
-        if target_space < passed:
-            return index
-    return len(ROWS) - 1
+    return [(time, i * len(SPOTS) // len(times)) for i, time in enumerate(times)]
 
 
-def suggest(leaving, counts, usual=None):
-    """Best row with space, or None when everything is full."""
-    start = start_row(leaving, usual)
+def areas(usual=None):
+    """[(leaving time, {floor: {row: [[first, last], ...]}})]: the part of each row a zone covers."""
+    starts = zones(usual)
+    ends = [start for _, start in starts[1:]] + [len(SPOTS)]
+    result = []
+    for (time, start), end in zip(starts, ends):
+        floors = {floor: {} for floor in FLOORS}
+        for spot in sorted(SPOTS[start:end]):
+            number, runs = int(spot[3:]), floors[spot[0]].setdefault(spot[2], [])
+            if runs and runs[-1][1] == number - 1:
+                runs[-1][1] = number
+            else:
+                runs.append([number, number])
+        result.append((time, floors))
+    return result
+
+
+def area_words(floor, rows):
+    """{'A': [[1, 5]], 'D': [[1, 20]]} becomes 'row A 1-5, all of row D'."""
+    words = []
+    for row, runs in rows.items():
+        if runs == [[1, SIZES[f"{floor}-{row}"]]]:
+            words.append(f"all of row {row}")
+        else:
+            words.append(f"row {row} " + " and ".join(f"{a}-{b}" if a != b else str(a) for a, b in runs))
+    return ", ".join(words) or "no space"
+
+
+def zone_number(leaving, usual=None):
+    """0 for the earliest zone. A bike goes with the first zone that leaves at its time or later."""
+    times = [time for time, _ in zones(usual)]
+    return min(sum(1 for t in times if t < leaving), len(times) - 1)
+
+
+def suggest(leaving, taken, usual=None):
+    """The best empty spot, or None when everything is full."""
+    start = zones(usual)[zone_number(leaving, usual)][1]
     # First try further from the exit, then come back towards the exit.
-    order = list(range(start, len(ROWS))) + list(range(start - 1, -1, -1))
-    for index in order:
-        name, capacity = ROWS[index]
-        if counts.get(name, 0) < capacity:
-            return name
+    for spot in SPOTS[start:] + SPOTS[:start][::-1]:
+        if spot not in taken:
+            return spot
     return None
 
 
@@ -274,30 +324,29 @@ def next_id(entries):
     return str(max((int(e["id"]) for e in entries), default=0) + 1)
 
 
-def park(department, planned_out="", row="", now=None):
-    """Log a bike coming in. row is only given if it did not follow the advice."""
-    now = now or datetime.now()
+def park(department, planned_out="", spot="", now=None):
+    """Log a bike coming in. spot is only given if it did not follow the advice."""
+    now = now or clock()
     today, time_in = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
     check_department(department)
     entries = load()
     usual = leaving_times(entries)
     leaving = clean_time(planned_out or usual[department], "Leaving time")
     if leaving <= time_in:
-        raise ValueError("Leaving time must be later than now. Please enter one.")
+        raise ValueError("Leaving time must be later than now. Please choose another time.")
 
-    counts = count_by_row(entries, today)
-    suggested = suggest(leaving, counts, usual)
+    taken = taken_spots(entries, today)
+    suggested = suggest(leaving, taken, usual)
     if suggested is None:
         raise ValueError("Parking is full")
-    row = row or suggested
-    capacity = dict(ROWS)
-    if row not in capacity:
-        raise ValueError("Unknown row")
-    if counts[row] >= capacity[row]:
-        raise ValueError(f"{row} is full")
+    spot = spot or suggested
+    if spot not in SPOTS:
+        raise ValueError(f"There is no spot {spot}")
+    if spot in taken:
+        raise ValueError(f"{spot} already has a bike in it")
 
     entry = dict(id=next_id(entries), date=today, department=department,
-                 suggested_row=suggested, row=row, time_in=time_in,
+                 suggested_spot=suggested, spot=spot, time_in=time_in,
                  planned_out=leaving, blocked_at="", actual_out="",
                  bikes_moved="", wait_minutes="", source="gate",
                  code=secrets.token_urlsafe(12))
@@ -305,8 +354,18 @@ def park(department, planned_out="", row="", now=None):
     return entry
 
 
+def ticket_at(spot, now=None):
+    """The ticket of the bike in this spot. Typing f b9 finds F-B09."""
+    typed = re.fullmatch(r"([GF])([A-E])(\d{1,2})", re.sub(r"[^A-Z0-9]", "", spot.upper()))
+    name = f"{typed[1]}-{typed[2]}{int(typed[3]):02d}" if typed else spot.strip()
+    e = taken_spots(load(), (now or clock()).strftime("%Y-%m-%d")).get(name)
+    if not e:
+        raise ValueError(f"No bike is parked at {name or 'that spot'}")
+    return e["id"]
+
+
 def leave(ticket, bikes_moved="", wait_minutes="", now=None):
-    now = now or datetime.now()
+    now = now or clock()
     entries = load()
     for e in parked_now(entries, now.strftime("%Y-%m-%d")):
         if e["id"] == str(ticket).strip():
@@ -323,6 +382,22 @@ def leave(ticket, bikes_moved="", wait_minutes="", now=None):
     raise ValueError("No parked bike has that ticket number today")
 
 
+def undo_leave(ticket, now=None):
+    """Put back a bike that was marked as gone by mistake."""
+    today = (now or clock()).strftime("%Y-%m-%d")
+    entries = load()
+    for e in entries:
+        if e["id"] == str(ticket).strip() and e["date"] == today and e["actual_out"] and e["source"] == "gate":
+            if e["spot"] in taken_spots(entries, today):
+                raise ValueError(f"Another bike is in {e['spot']} now, so this cannot be undone")
+            e["actual_out"] = e["bikes_moved"] = ""
+            if not e["blocked_at"]:
+                e["wait_minutes"] = ""
+            save(entries)
+            return e
+    raise ValueError("That cannot be undone")
+
+
 def is_blocked(entry):
     """Asked for help and nobody has marked it done yet."""
     return bool(entry["blocked_at"]) and entry["wait_minutes"] == ""
@@ -333,7 +408,7 @@ def waited(entry, now):
 
 
 def find_by_code(code, now=None):
-    today = (now or datetime.now()).strftime("%Y-%m-%d")
+    today = (now or clock()).strftime("%Y-%m-%d")
     for e in parked_now(load(), today):
         if code and e["code"] == code:
             return e
@@ -352,7 +427,7 @@ def change_parked(ticket, change, now):
 
 
 def ask_help(ticket, now=None):
-    now = now or datetime.now()
+    now = now or clock()
 
     def change(e):
         if not e["blocked_at"] or not is_blocked(e):
@@ -361,7 +436,7 @@ def ask_help(ticket, now=None):
 
 
 def help_done(ticket, now=None):
-    now = now or datetime.now()
+    now = now or clock()
 
     def change(e):
         if is_blocked(e):
@@ -371,7 +446,7 @@ def help_done(ticket, now=None):
 
 def cancel(ticket, now=None):
     """Remove a bike that was logged by mistake."""
-    now = now or datetime.now()
+    now = now or clock()
     entries = load()
     for e in parked_now(entries, now.strftime("%Y-%m-%d")):
         if e["id"] == str(ticket).strip():
@@ -383,7 +458,7 @@ def cancel(ticket, now=None):
 def add_reply(date, department, place, time_in, planned_out,
               actual_out="", bikes_moved="", wait_minutes="", now=None):
     """Save what a rider told us about one real, dated trip."""
-    now = now or datetime.now()
+    now = now or clock()
     try:
         day = datetime.strptime(date.strip(), "%Y-%m-%d")
     except ValueError:
@@ -391,7 +466,7 @@ def add_reply(date, department, place, time_in, planned_out,
     if day.date() > now.date():
         raise ValueError("The date is in the future")
     check_department(department)
-    if place not in ["near", "middle", "far"] + [name for name, _ in ROWS]:
+    if place not in RIDER_PLACES:
         raise ValueError("Choose where the bike was parked")
     time_in = clean_time(time_in, "Time parked")
     planned_out = clean_time(planned_out, "Planned leaving time")
@@ -401,7 +476,7 @@ def add_reply(date, department, place, time_in, planned_out,
 
     entries = load()
     entry = dict(id=next_id(entries), date=day.strftime("%Y-%m-%d"),
-                 department=department, suggested_row="", row=place,
+                 department=department, suggested_spot="", spot=place,
                  time_in=time_in, planned_out=planned_out, blocked_at="",
                  actual_out=actual_out,
                  bikes_moved=clean_count(bikes_moved, "Bikes moved"),
@@ -450,12 +525,14 @@ def print_report():
     if not r["enough"]:
         print(f"WARNING: fewer than {MIN_ENTRIES} entries. Do not trust this yet.")
     print(f"Had to move a bike: {r['had_to_move']} of {r['moved_known']} who answered")
-    print("\nWHERE EACH DEPARTMENT SHOULD PARK (when empty)")
+    print("\nWHERE EACH DEPARTMENT SHOULD PARK (numbers start at the exit)")
     usual = leaving_times(entries)
     for name, time in sorted(usual.items(), key=lambda item: item[1]):
-        real = sum(1 for e in entries if e["department"] == name and e["actual_out"])
-        why = f"from {real} real leaving times" if real >= MIN_TO_LEARN else "timetable only"
-        print(f"  {name:11} leaves {time}  ->  {suggest(time, {}, usual)}   ({why})")
+        why = "timetable" if time == DEPARTMENTS[name] else "real leaving times"
+        floors = areas(usual)[zone_number(time, usual)][1]
+        print(f"  {name}, leaves {time} ({why})")
+        for floor, rows in floors.items():
+            print(f"      {FLOORS[floor]}: {area_words(floor, rows)}")
 
 
 load_settings()

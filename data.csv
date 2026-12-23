@@ -1,4 +1,4 @@
-id,date,department,suggested_row,row,time_in,planned_out,blocked_at,actual_out,bikes_moved,wait_minutes,source,code
+id,date,department,suggested_spot,spot,time_in,planned_out,blocked_at,actual_out,bikes_moved,wait_minutes,source,code
 1,2026-12-23,BTech,,near,08:10,13:30,,13:50,7,25,rider,
 2,2026-12-23,BTech,,middle,07:50,13:30,,13:40,11,30,rider,
 3,2026-12-23,BCA,,middle,07:30,14:10,,14:30,4,12,rider,
