@@ -54,11 +54,25 @@ change them when saving, so edit the file in a text editor.
 `data.csv` has one line per bike, with no names or number plates. Unknown answers are blank.
 `gate` = logged live with this tool. `rider` = a rider told me about a dated trip.
 
+The 20 entries were typed in from a handwritten notebook page. One waiting time (id 14)
+could not be read, so it is blank.
+
 How I collected it: TO WRITE
 
 ## Real output
 
-TO ADD: paste what `python parking.py` prints once there are 20 entries.
+What `python parking.py` prints for the 20 entries from 23 December 2026:
+
+    Entries used: 20   Bad rows skipped: 0
+    Had to move a bike: 14 of 20 who answered
+
+    WHERE EACH DEPARTMENT SHOULD PARK (when empty)
+      BTech       leaves 13:50  ->  G-H1   (from 4 real leaving times)
+      BBA         leaves 14:00  ->  F1-H1   (timetable only)
+      BCA         leaves 14:30  ->  F1-V1   (from 4 real leaving times)
+      Design      leaves 15:35  ->  F1-H2   (from 3 real leaving times)
+      Psychology  leaves 15:50  ->  G-V2   (from 3 real leaving times)
+      Law         leaves 16:30  ->  G-H3   (from 4 real leaving times)
 
 ## What it gets wrong
 
