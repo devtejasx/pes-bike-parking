@@ -10,17 +10,19 @@ from statistics import median_low
 
 # When each department finishes.
 DEPARTMENTS = {
-    "BTech": "13:00",
+    "BTech": "13:15",
     "BCA": "14:00",
-    "BBA": "15:00",
-    "Design": "15:15",
+    "BBA": "14:00",
+    "Design": "15:00",
+    "Psychology": "15:15",
     "Law": "16:00",
 }
 
-FLOORS = 2
-HORIZONTAL_CAPACITY = 110
-VERTICAL_ROWS = 8
-VERTICAL_CAPACITY = 10
+FLOORS = ["G", "F1"]  # ground floor, first floor
+HORIZONTAL_ROWS = 3
+HORIZONTAL_CAPACITY = 60  # "almost 60" by eye, not counted yet
+VERTICAL_ROWS = 2
+VERTICAL_CAPACITY = 20
 
 MIN_ENTRIES = 20  # the report warns when there are fewer than this
 MIN_TO_LEARN = 3  # real leaving times needed before we trust them over the timetable
@@ -29,15 +31,15 @@ MIN_TO_LEARN = 3  # real leaving times needed before we trust them over the time
 def make_rows():
     """Every row as (name, capacity), NEAREST THE EXIT FIRST.
 
-    ASSUMPTION, NOT CHECKED YET: floor 1 is nearer than floor 2, and on each
-    floor H1 is nearest, then V1 to V8, then H2. Fix the order after a visit.
+    ASSUMPTION, NOT CHECKED YET: the ground floor is nearer than the first
+    floor, and on each floor the order is H1, V1, H2, V2, H3. Fix it after a visit.
     """
     rows = []
-    for floor in range(1, FLOORS + 1):
-        rows.append((f"F{floor}-H1", HORIZONTAL_CAPACITY))
-        for v in range(1, VERTICAL_ROWS + 1):
-            rows.append((f"F{floor}-V{v}", VERTICAL_CAPACITY))
-        rows.append((f"F{floor}-H2", HORIZONTAL_CAPACITY))
+    for floor in FLOORS:
+        for n in range(1, HORIZONTAL_ROWS + 1):
+            rows.append((f"{floor}-H{n}", HORIZONTAL_CAPACITY))
+            if n <= VERTICAL_ROWS:
+                rows.append((f"{floor}-V{n}", VERTICAL_CAPACITY))
     return rows
 
 
@@ -65,7 +67,7 @@ def load_settings():
 
 
 def save_settings(department_text, row_text, now=None):
-    """Each box has one item per line: 'BTech 13:00' and 'F1-H1 110'."""
+    """Each box has one item per line: 'BTech 13:15' and 'G-H1 60'."""
     departments, rows = {}, {}
     for line in department_text.splitlines():
         if line.strip():
@@ -453,7 +455,7 @@ def print_report():
     for name, time in sorted(usual.items(), key=lambda item: item[1]):
         real = sum(1 for e in entries if e["department"] == name and e["actual_out"])
         why = f"from {real} real leaving times" if real >= MIN_TO_LEARN else "timetable only"
-        print(f"  {name:8} leaves {time}  ->  {suggest(time, {}, usual)}   ({why})")
+        print(f"  {name:11} leaves {time}  ->  {suggest(time, {}, usual)}   ({why})")
 
 
 load_settings()

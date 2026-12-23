@@ -24,20 +24,20 @@ class ParkingTests(unittest.TestCase):
         self.folder.cleanup()
 
     def test_layout_matches_the_place(self):
-        self.assertEqual(len(parking.ROWS), 20)
-        self.assertEqual(parking.TOTAL, 600)
+        self.assertEqual(len(parking.ROWS), 10)
+        self.assertEqual(parking.TOTAL, 440)
 
     def test_earlier_departments_are_nearer_the_exit(self):
-        times = sorted(parking.DEPARTMENTS.values())
+        times = sorted(set(parking.DEPARTMENTS.values()))
         starts = [parking.start_row(t) for t in times]
         self.assertEqual(starts, sorted(set(starts)))
         self.assertEqual(starts[0], 0)
 
     def test_leaving_time_beats_department(self):
-        self.assertEqual(parking.park("Law", "12:30", now=MORNING)["row"], "F1-H1")
+        self.assertEqual(parking.park("Law", "12:30", now=MORNING)["row"], "G-H1")
 
     def test_full_row_is_skipped(self):
-        self.assertEqual(parking.suggest("13:00", {"F1-H1": 110}), "F1-V1")
+        self.assertEqual(parking.suggest("13:15", {"G-H1": 60}), "G-V1")
 
     def test_goes_back_towards_exit_when_far_end_is_full(self):
         start = parking.start_row("16:00")
@@ -63,10 +63,10 @@ class ParkingTests(unittest.TestCase):
         self.assertEqual(parking.load()[0]["actual_out"], "")
 
     def test_cannot_choose_full_row(self):
-        for _ in range(10):
-            parking.park("BTech", row="F1-V1", now=MORNING)
+        for _ in range(20):
+            parking.park("BTech", row="G-V1", now=MORNING)
         with self.assertRaises(ValueError):
-            parking.park("BTech", row="F1-V1", now=MORNING)
+            parking.park("BTech", row="G-V1", now=MORNING)
 
     def test_reply_needs_date_and_does_not_use_space(self):
         with self.assertRaises(ValueError):
@@ -133,11 +133,11 @@ class ParkingTests(unittest.TestCase):
             parking.add_reply("2026-01-05", "BTech", "far", "07:50", "13:00", time, now=AFTERNOON)
         add("16:30")
         add("16:40")
-        self.assertEqual(parking.leaving_times(parking.load())["BTech"], "13:00")
+        self.assertEqual(parking.leaving_times(parking.load())["BTech"], "13:15")
         add("16:50")
         usual = parking.leaving_times(parking.load())
         self.assertEqual(usual["BTech"], "16:40")
-        self.assertEqual(parking.suggest("16:40", {}, usual), "F2-V8")
+        self.assertEqual(parking.suggest("16:40", {}, usual), "F1-H2")
 
 
 if __name__ == "__main__":

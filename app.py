@@ -88,11 +88,12 @@ def page(path, body, query, guard):
 
 
 def place_name(row):
-    """F1-H2 becomes 'Floor 1, horizontal row 2'. Other names stay as they are."""
+    """G-H2 becomes 'Ground floor, horizontal row 2'. Other names stay as they are."""
     floor, _, line = row.partition("-")
+    floors = {"G": "Ground floor", "F1": "First floor"}
     kinds = {"H": "horizontal", "V": "vertical"}
-    if floor[:1] == "F" and floor[1:].isdecimal() and line[:1] in kinds and line[1:].isdecimal():
-        return f"Floor {floor[1:]}, {kinds[line[0]]} row {line[1:]}"
+    if floor in floors and line[:1] in kinds and line[1:].isdecimal():
+        return f"{floors[floor]}, {kinds[line[0]]} row {line[1:]}"
     return row
 
 
@@ -215,7 +216,7 @@ def settings_page():
 <label>Departments and finishing times <small>(one per line)</small>
 <textarea name="departments" rows="7">{escape(departments)}</textarea></label>
 <label>Rows and how many bikes fit <small>(one per line, NEAREST THE EXIT FIRST)</small>
-<textarea name="rows" rows="21">{escape(rows)}</textarea></label>
+<textarea name="rows" rows="11">{escape(rows)}</textarea></label>
 <p><small>To close a row, delete its line. To change the order, move the lines.</small></p>
 <button>Save settings</button></form></section>"""
 
