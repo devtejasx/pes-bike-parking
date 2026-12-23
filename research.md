@@ -38,6 +38,21 @@ IJRASET, August 2017 ([PDF](https://www.ijraset.com/fileserve.php?FID=9758))
 - Most wanted separate parking for each type of user, and said guards could improve how vehicles are parked.
 - It gives no number of people surveyed and covers only working days, so I use its ideas, not its percentages.
 
+## What I learned from reading them
+
+**From the Madurai study:** I noticed a similar problem during my own parking research. Sometimes students
+cannot take their bikes out easily because other bikes are parked in front of them, and they have to move
+those bikes before leaving. So simply providing more parking spaces may not solve the problem. There should
+also be a proper arrangement, so that students can take their bikes out easily.
+
+**From the VIT study:** I could relate this to my project because my main focus is on two-wheeler parking.
+When many students arrive at college around the same time, parking can become difficult to manage. Having
+properly arranged parking spaces could make things easier for both students and security guards. At VIT it
+was mostly teachers who struggled in the morning, and students later in the day.
+
+**From both:** Parking problems are not always caused by a shortage of space. Sometimes the real problem is
+the way vehicles are parked, and the difficulty people face when trying to take them out.
+
 ## What this changed
 
 - **A sign, not only an app.** Both papers point to marked areas and rules. So the tool now also prints a
