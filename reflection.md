@@ -1,9 +1,15 @@
 # Reflection
 
-When I first started this project, I thought bike parking was mainly about finding an empty space for everyone. But after talking to students and the parking guard, I understood that the real problem was also about how bikes were parked and how difficult it was to take one out when other bikes were in the way. I think my biggest mistake at the beginning was that I started thinking about the app and its features before properly understanding the problem.
+Suraj told me that there was no proper parking management system. Students from different departments parked wherever they found space, and it became very chaotic when students tried to take their bikes out. I was surprised that nobody had built a proper system to organize the parking despite this being a regular problem.
 
-Looking back, I feel I could have kept the project much simpler. Instead of trying to include too many things, I would focus only on parking space allocation, a simple map and something useful for the parking guard. I also realised that asking 20 students was a good starting point, but it was not enough to understand everyone's experience.
+Initially, I thought the problem was simply a lack of parking space and poor parking organization. But after speaking with Suraj and students, I realized the real problem was that bikes were parked without considering when their owners needed to leave. Students who wanted to leave early often had to move several other bikes to get out.
 
-AI was helpful when I got stuck with coding, needed ideas or wanted to organise things. But sometimes it suggested features and solutions that were not really needed for my project. I also spent time trying to understand and fix AI-generated code instead of working on the actual problem. That was a waste of time in some cases.
+I think Suraj would probably never use the student-facing features and unnecessary technical settings. He needs something simple that works during busy hours. I would focus on keeping the department-wise parking sign, spot allocation, parking map, and basic guard controls while removing features that make his job more complicated.
 
-Overall, I learned that building a project is not just about making an application work. It is more important to understand what people actually need. If I did this project again, I would spend more time observing the parking situation, keep the features simple and test everything with real users.
+AI saved me a lot of time in developing the project. It helped me write Python code, build the parking allocation logic, create the web interface, design the parking map, and write test cases. It also helped me organize the research and identify problems in the implementation. This allowed me to build and test the prototype much faster.
+
+Initially, AI misunderstood the problem and created a different parking management concept based on opening overflow parking. It also made some incorrect assumptions about Suraj's feedback and the parking layout. I had to correct these assumptions using my actual fieldwork. This taught me that AI can speed up development, but it doesn't automatically understand the real-world problem.
+
+The biggest surprise was that 14 out of 20 students had to move other bikes to get out. Students who left before 3 PM moved an average of 5.6 bikes, while students leaving later moved only 1.1 bikes.
+
+Another surprising finding was that students parking near the exit actually moved more bikes on average (3.7) compared with students parking further inside (2.7). This made me realize that simply assigning spots closer to the exit might not always solve the problem.
