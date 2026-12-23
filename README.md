@@ -1,1 +1,69 @@
-# pes-bike-parking
+# PES bike parking
+
+A tool for **Suraj, the parking guard at PES University, Bangalore**. Bikes get
+blocked because people who leave late park in the way of people who leave early.
+The tool gives each bike a row based on when it will leave, and lets a blocked
+student call Suraj from their phone.
+
+I spoke to Suraj on 22 December 2026.
+
+## Run it
+
+Needs Python 3 and nothing else.
+
+    python parking.py          prints the answer from data.csv
+    python app.py              the website, on this computer only
+    python app.py --share      the website, for phones on the same Wi-Fi
+    python test_parking.py     runs the tests
+
+`app.py` prints the student address, Suraj's address and Suraj's PIN. The PIN is
+in `pin.txt`, which must not go on Git. Change it by editing that file.
+
+## How a day works
+
+1. A student opens the site, taps their department and gets a ticket and a row.
+   If they have no phone, Suraj does it on the Gate page.
+2. If their bike is blocked, they tap "Call Suraj to my bike". It shows at the
+   top of Suraj's page within about 5 seconds, with the row.
+3. Suraj frees the bike and taps "Bike is free now". The wait is measured.
+4. When leaving, the student enters how many bikes were moved and taps "I have left".
+
+## How it picks a row
+
+1. Take the leaving time. If blank, use the department's usual one: the middle
+   real leaving time in `data.csv` once there are 3, otherwise the timetable.
+2. Cut the 600 spaces into equal parts, one per different leaving time. The
+   earliest leavers get the part nearest the exit.
+3. Use the first row with space there, moving away from the exit. If those are
+   full, come back towards the exit.
+
+## Bad rows
+
+A bad row in `data.csv` is skipped, and the line number and reason are shown. It
+stays in the file so it can be fixed. Dates must look like 2026-12-23. Excel may
+change them when saving, so edit the file in a text editor.
+
+## Data
+
+`data.csv` has one line per bike, with no names or number plates. Unknown answers are blank.
+`gate` = logged live with this tool. `rider` = a rider told me about a dated trip.
+
+How I collected it: TO WRITE
+
+## Real output
+
+TO ADD: paste what `python parking.py` prints once there are 20 entries.
+
+## What it gets wrong
+
+- **The order of rows from the exit is assumed**, not checked. Fix it on the Settings page.
+- It only knows about bikes that checked in. If many do not, the free space is wrong.
+- A student who forgets to tap "I have left" keeps the space until midnight.
+- It cannot tell which exact bike is blocking which.
+- Equal parts are a guess. Departments do not have equal numbers of bikes.
+- Riders' replies are from memory, not measured.
+- It cannot make anyone park where it says.
+
+## Video
+
+TO ADD: link to the 3-minute recording.
