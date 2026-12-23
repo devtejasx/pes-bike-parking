@@ -38,7 +38,8 @@ in `pin.txt`, which must not go on Git. Change it by editing that file.
    real leaving time in `data.csv` once there are 3, otherwise the timetable.
 2. Cut the 440 spaces into equal parts, one per different leaving time. The
    earliest leavers get the part nearest the exit. There are 2 floors, each with
-   3 horizontal rows of about 60 bikes and 2 vertical rows of 20.
+   3 horizontal rows of about 60 bikes and 2 vertical rows of 20. Both floors are
+   equally near the gate, so the near rows of both are used first.
 3. Use the first row with space there, moving away from the exit. If those are
    full, come back towards the exit.
 
@@ -62,7 +63,8 @@ TO ADD: paste what `python parking.py` prints once there are 20 entries.
 ## What it gets wrong
 
 - **Row sizes are estimates by eye**, not a count of real bikes.
-- **The order of rows from the exit is assumed**, not checked. Fix it on the Settings page.
+- **The order of rows on each floor is assumed**, not checked. Fix it on the Settings page.
+- Entry and exit are the same gate. The tool plans where bikes park, not the crowd at the gate.
 - It only knows about bikes that checked in. If many do not, the free space is wrong.
 - A student who forgets to tap "I have left" keeps the space until midnight.
 - It cannot tell which exact bike is blocking which.

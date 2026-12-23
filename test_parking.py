@@ -33,11 +33,17 @@ class ParkingTests(unittest.TestCase):
         self.assertEqual(starts, sorted(set(starts)))
         self.assertEqual(starts[0], 0)
 
+    def test_both_floors_are_equally_near(self):
+        names = [name for name, _ in parking.ROWS]
+        for ground, first in zip(names[::2], names[1::2]):
+            self.assertEqual((ground[:2], first[:3]), ("G-", "F1-"))
+            self.assertEqual(ground.split("-")[1], first.split("-")[1])
+
     def test_leaving_time_beats_department(self):
         self.assertEqual(parking.park("Law", "12:30", now=MORNING)["row"], "G-H1")
 
     def test_full_row_is_skipped(self):
-        self.assertEqual(parking.suggest("13:15", {"G-H1": 60}), "G-V1")
+        self.assertEqual(parking.suggest("13:15", {"G-H1": 60}), "F1-H1")
 
     def test_goes_back_towards_exit_when_far_end_is_full(self):
         start = parking.start_row("16:00")
@@ -137,7 +143,7 @@ class ParkingTests(unittest.TestCase):
         add("16:50")
         usual = parking.leaving_times(parking.load())
         self.assertEqual(usual["BTech"], "16:40")
-        self.assertEqual(parking.suggest("16:40", {}, usual), "F1-H2")
+        self.assertEqual(parking.suggest("16:40", {}, usual), "G-H3")
 
 
 if __name__ == "__main__":

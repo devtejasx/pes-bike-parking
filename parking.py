@@ -31,15 +31,15 @@ MIN_TO_LEARN = 3  # real leaving times needed before we trust them over the time
 def make_rows():
     """Every row as (name, capacity), NEAREST THE EXIT FIRST.
 
-    ASSUMPTION, NOT CHECKED YET: the ground floor is nearer than the first
-    floor, and on each floor the order is H1, V1, H2, V2, H3. Fix it after a visit.
+    Both floors are equally near the one gate, which is both entry and exit, so
+    each row is followed by the same row on the other floor.
+    ASSUMPTION, NOT CHECKED YET: on each floor the order is H1, V1, H2, V2, H3.
     """
     rows = []
-    for floor in FLOORS:
-        for n in range(1, HORIZONTAL_ROWS + 1):
-            rows.append((f"{floor}-H{n}", HORIZONTAL_CAPACITY))
-            if n <= VERTICAL_ROWS:
-                rows.append((f"{floor}-V{n}", VERTICAL_CAPACITY))
+    for n in range(1, HORIZONTAL_ROWS + 1):
+        rows += [(f"{floor}-H{n}", HORIZONTAL_CAPACITY) for floor in FLOORS]
+        if n <= VERTICAL_ROWS:
+            rows += [(f"{floor}-V{n}", VERTICAL_CAPACITY) for floor in FLOORS]
     return rows
 
 
