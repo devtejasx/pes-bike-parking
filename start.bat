@@ -2,8 +2,8 @@
 cd /d "%~dp0"
 where py >nul 2>nul
 if errorlevel 1 (
-  python app.py --share --open
+  python app.py --open
 ) else (
-  py app.py --share --open
+  py app.py --open
 )
 pause

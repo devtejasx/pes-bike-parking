@@ -1,5 +1,4 @@
 import http.client
-import os
 import tempfile
 import threading
 import unittest
@@ -129,21 +128,6 @@ class ParkingTests(Base):
         self.assertIsNone(r["average_wait"])
         self.assertFalse(r["enough"])
 
-    def test_blocked_wait_is_measured(self):
-        e = parking.park("BTech", now=MORNING)
-        parking.ask_help(e["id"], now=AFTERNOON)
-        self.assertTrue(parking.is_blocked(parking.load()[0]))
-        parking.help_done(e["id"], now=AFTERNOON.replace(minute=17))
-        parking.leave(e["id"], now=AFTERNOON.replace(minute=20))
-        self.assertEqual(parking.load()[0]["wait_minutes"], "7")
-
-    def test_leaving_while_blocked_records_wait_and_wipes_code(self):
-        e = parking.park("BTech", now=MORNING)
-        parking.ask_help(e["id"], now=AFTERNOON)
-        parking.leave(e["id"], now=AFTERNOON.replace(minute=30))
-        self.assertEqual(parking.load()[0]["wait_minutes"], "20")
-        self.assertIsNone(parking.find_by_code(e["code"], now=AFTERNOON))
-
     def test_cancel_frees_the_space(self):
         e = parking.park("BTech", now=MORNING)
         parking.cancel(e["id"], now=MORNING)
@@ -167,21 +151,30 @@ class ParkingTests(Base):
 
     def test_bad_rows_are_skipped_explained_and_kept(self):
         good = parking.park("BTech", now=datetime(2026, 1, 5, 8, 0))
-        bad_rows = ["2,2026-01-05,BTech,,far,99:99,13:00,,,,,rider,",
-                    "3,yesterday,BTech,,far,08:00,13:00,,,,,rider,",
-                    "4,2026-01-05,Magic,,far,08:00,13:00,,,,,rider,",
-                    "5,2026-01-05,BTech,,far,08:00,13:00,,07:00,,,rider,",
-                    "6,2026-01-05,BTech,,far,08:00,13:00,,,-3,,rider,",
-                    "1,2026-01-05,BTech,,far,08:00,13:00,,,,,rider,",
-                    "8,2026-01-05,BTech,,H1,08:00,13:00,,,,,gate,",
+        bad_rows = ["2,2026-01-05,BTech,,far,99:99,13:00,,,,rider",
+                    "3,yesterday,BTech,,far,08:00,13:00,,,,rider",
+                    "4,2026-01-05,Magic,,far,08:00,13:00,,,,rider",
+                    "5,2026-01-05,BTech,,far,08:00,13:00,07:00,,,rider",
+                    "6,2026-01-05,BTech,,far,08:00,13:00,,-3,,rider",
+                    "1,2026-01-05,BTech,,far,08:00,13:00,,,,rider",
+                    "8,2026-01-05,BTech,,H1,08:00,13:00,,,,gate",
                     "hello"]
         with open(parking.DATA_FILE, "a", encoding="utf-8") as f:
             f.write("\n".join(bad_rows) + "\n")
         entries, bad = parking.read_file()
         self.assertEqual([e["id"] for e in entries], [good["id"]])
         self.assertEqual([line for line, _, _ in bad], [3, 4, 5, 6, 7, 8, 9, 10])
+        for (_, reason, _), word in zip(bad, ("time_in", "date", "department", "actual_out", "Bikes|bikes", "twice", "spot", "values")):
+            self.assertRegex(reason, word)
         parking.leave(good["id"], now=AFTERNOON)
         self.assertEqual(len(parking.read_file()[1]), len(bad_rows))
+
+    def test_files_with_the_old_columns_still_work(self):
+        with open(parking.DATA_FILE, "w", encoding="utf-8") as f:
+            f.write("id,date,department,suggested_spot,spot,time_in,planned_out,blocked_at,actual_out,"
+                    "bikes_moved,wait_minutes,source,code\n1,2026-01-05,Law,,near,07:50,16:30,,16:35,3,9,rider,\n")
+        entries, bad = parking.read_file()
+        self.assertEqual((bad, entries[0]["actual_out"], entries[0]["bikes_moved"]), ([], "16:35", "3"))
 
     def test_real_leaving_times_replace_the_timetable(self):
         def add(time):
@@ -250,13 +243,12 @@ class WebsiteTests(Base):
         self.ask("POST", "/park", {"department": "BTech", "planned_out": "13:15", "other_time": "11:00"}, self.sign_in())
         self.assertEqual(parking.load()[0]["planned_out"], "11:00")
 
-    def test_student_calls_suraj(self):
-        ticket = self.ask("POST", "/checkin", {"department": "BTech"})[2]
-        self.ask("POST", "/help", {"code": ticket.split("=", 1)[1]})
-        guard = self.sign_in()
-        self.assertIn("Blocked bike at", self.ask("GET", "/", cookie=guard)[3])
-        self.ask("POST", "/helped", {"ticket": "1"}, guard)
-        self.assertNotIn("Blocked bike at", self.ask("GET", "/", cookie=guard)[3])
+    def test_only_the_guard_can_use_the_site(self):
+        for path in ("/student", "/ticket", "/anything"):
+            self.assertEqual(self.ask("GET", path)[0], 404)
+        for path in ("/checkin", "/help", "/checkout", "/helped"):
+            self.assertEqual(self.ask("POST", path, {"department": "BTech", "ticket": "1"})[0], 404)
+        self.assertEqual(parking.load(), [])
 
     def test_every_guard_page_opens(self):
         guard = self.sign_in()

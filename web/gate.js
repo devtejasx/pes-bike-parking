@@ -52,19 +52,18 @@ $("map").addEventListener("mouseover", e => {
 });
 $("map").addEventListener("mouseleave", () => readout.textContent = hint);
 
-// Every 5 seconds, refresh the alerts and the map but not the boxes being typed in.
+// Every 5 seconds, refresh the map and the table but not the boxes being typed in.
 setInterval(async () => {
   try {
     const answer = await fetch(location.pathname + location.search);
     const fresh = new DOMParser().parseFromString(await answer.text(), "text/html");
     if (!fresh.getElementById("map")) { location = "/login"; return; }
-    for (const id of ["alerts", "map", "leaving-table"]) {
+    for (const id of ["map", "leaving-table"]) {
       const now = $(id), next = fresh.getElementById(id);
       if (now.dataset.last !== next.innerHTML) { now.innerHTML = now.dataset.last = next.innerHTML; }
     }
     if (chosen && document.querySelector(`#map [data-spot="${chosen}"]`)?.dataset.bike) choose("");
     mark();
-    const waiting = document.querySelectorAll("#alerts .alert").length;
-    document.title = (waiting ? `(${waiting} blocked) ` : "") + "PES bike parking";
+    document.title = "PES bike parking";
   } catch { document.title = "NOT CONNECTED"; }
 }, 5000);

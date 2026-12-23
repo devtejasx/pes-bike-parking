@@ -65,12 +65,11 @@ def colour(zone):
 
 GUARD_LINKS = [("/", "Gate"), ("/sign", "Gate sign"), ("/history", "History"),
                ("/reply", "Rider replies"), ("/settings", "Settings")]
-STUDENT_LINKS = [("/student", "Park my bike"), ("/login", "Guard")]
 
 
 def page(path, body, query, guard):
     links = "".join(f'<a href="{url}"{" class=on aria-current=page" if url == path else ""}>{name}</a>'
-                    for url, name in (GUARD_LINKS if guard else STUDENT_LINKS))
+                    for url, name in (GUARD_LINKS if guard else []))
     banner = '<p class="demo">Demo with made-up bikes. Never submit this data.</p>' if DEMO else ""
     message = ""
     if query.get("ok"):
@@ -195,12 +194,6 @@ def gate_page(query):
     usual = parking.leaving_times(entries)
     result, last = last_action(entries, query)
 
-    alerts = "".join(
-        f'<div class="alert"><p><b>Blocked bike at {e["spot"]}</b><br>{spot_name(e["spot"])}. '
-        f'{escape(e["department"])}, asked at {nice_time(e["blocked_at"])}</p>'
-        f'<form method="post" action="/helped"><input type="hidden" name="ticket" value="{e["id"]}">'
-        f"<button>Bike is free now</button></form></div>"
-        for e in taken.values() if parking.is_blocked(e))
     inside = {d: sum(1 for e in taken.values() if e["department"] == d) for d in parking.DEPARTMENTS}
     leaving = "".join(
         f'<tr><td class="{colour(parking.zone_number(t, usual))}"><i></i>{escape(d)}</td><td>{nice_time(t)}</td>'
@@ -208,8 +201,7 @@ def gate_page(query):
         for d, t in sorted(usual.items(), key=lambda item: item[1]))
     maps = "".join(floor_map(floor, taken, usual, last) for floor in parking.FLOORS)
 
-    return f"""<div id="alerts" aria-live="assertive">{alerts}</div>
-<div class="gate"><div class="side"><section class="desk">
+    return f"""<div class="gate"><div class="side"><section class="desk">
 <input type="radio" name="mode" id="mode-in" checked><input type="radio" name="mode" id="mode-out">
 <div class="modes"><label for="mode-in">Bike in</label><label for="mode-out">Bike out</label></div>
 {bike_in_form(usual)}{bike_out_form()}{result}</section>
@@ -221,12 +213,9 @@ def gate_page(query):
 
 # ---------- THE GUARD'S OTHER PAGES ----------
 
-SHOWN = [c for c in parking.COLUMNS if c != "code"]  # ticket codes stay secret
-
-
 def data_csv():
     out = io.StringIO()
-    writer = csv.DictWriter(out, SHOWN, extrasaction="ignore")
+    writer = csv.DictWriter(out, parking.COLUMNS)
     writer.writeheader()
     writer.writerows(parking.load())
     return out.getvalue()
@@ -311,56 +300,11 @@ def login_page(query):
 <button class="go">Sign in</button></form></section>"""
 
 
-# ---------- STUDENT PAGES (optional, for students who use their own phone) ----------
-
-def student_page(query):
-    free = len(parking.SPOTS) - len(parking.taken_spots(parking.load(), today()))
-    buttons = "".join(f'<button name="department" value="{escape(d)}">{escape(d)}</button>' for d in parking.DEPARTMENTS)
-    return f"""<section><h2>Where should I park?</h2><form method="post" action="/checkin">
-<label>Leaving time today <input type="time" name="planned_out"></label>
-<p class="soft">Leave it blank to use the time your class ends.</p>
-<p><b>Tap your department</b></p><div class="tiles">{buttons}</div></form>
-<p class="soft">{free} of {len(parking.SPOTS)} spots free, counting only bikes that checked in. No name or number plate is needed.</p></section>"""
-
-
-def ticket_page(e):
-    code = f'<input type="hidden" name="code" value="{escape(e["code"])}">'
-    if parking.is_blocked(e):
-        help_box = (f'<section class="problem"><h2>Suraj has been told</h2>'
-                    f"<p>You asked for help at {nice_time(e['blocked_at'])}. Please wait near your bike.</p></section>")
-    else:
-        help_box = (f'<section><h2>Is your bike blocked?</h2><form method="post" action="/help">{code}'
-                    f'<button class="go out">Call Suraj to my bike</button></form></section>')
-    return f"""<section><h2>Park at</h2><div class="plate">{e['spot']}</div>
-<p>{spot_name(e['spot'])}<br>Leaving at {nice_time(e['planned_out'])}</p>
-<p class="soft">Keep this page open, or open the site again on this phone.</p></section>{help_box}
-<section><h2>Leaving now?</h2><form method="post" action="/checkout">{code}
-<label>How many bikes had to be moved? <input name="bikes_moved" inputmode="numeric" placeholder="0 if none"></label>
-<button class="go">I have left</button></form></section>"""
-
-
 GUARD_PAGES = {"/": gate_page, "/sign": sign_page, "/history": history_page, "/reply": reply_page, "/settings": settings_page}
 
 
 # ---------- WHAT EACH BUTTON DOES ----------
 # Each one returns (page to show next, message).
-
-def ticket_from(get):
-    e = parking.find_by_code(get("code"))
-    if not e:
-        raise ValueError("This ticket is no longer active")
-    return e["id"]
-
-
-def do_help(get):
-    e = parking.ask_help(ticket_from(get))
-    return f"/ticket?code={e['code']}", ""
-
-
-def do_checkout(get):
-    parking.leave(ticket_from(get), get("bikes_moved"))
-    return "/student", "Thank you. Ride safely!"
-
 
 def do_park(get):
     e = parking.park(get("department"), get("other_time") or get("planned_out"), get("spot"))
@@ -380,11 +324,6 @@ def do_undo(get):
     return "/", f"{e['spot']} is empty again"
 
 
-def do_helped(get):
-    e = parking.help_done(get("ticket"))
-    return "/", f"{e['spot']} is free. Waited {e['wait_minutes'] or 0} minutes"
-
-
 def do_reply(get):
     e = parking.add_reply(*[get(n) for n in (
         "date", "department", "place", "time_in", "planned_out",
@@ -398,9 +337,8 @@ def do_settings(get):
     return "/settings", "Settings saved"
 
 
-STUDENT_ACTIONS = {"/help": do_help, "/checkout": do_checkout}
 GUARD_ACTIONS = {"/park": do_park, "/out": do_out, "/undo": do_undo,
-                 "/helped": do_helped, "/reply": do_reply, "/settings": do_settings}
+                 "/reply": do_reply, "/settings": do_settings}
 
 
 class Form:
@@ -420,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 20
 
     def log_message(self, *args):
-        pass  # ticket codes are in the addresses, so do not print them
+        pass  # keep the window with the PIN easy to read
 
     def cookie(self, name):
         found = SimpleCookie(self.headers.get("Cookie", "")).get(name)
@@ -456,17 +394,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(parking.HERE, "web", path[1:]), encoding="utf-8") as f:
                 return self.send_text(f.read(), FILES[path])
         with DATA_LOCK:
-            if path == "/student":
-                mine = parking.find_by_code(self.cookie("ticket"))
-                if mine:
-                    return self.go(f"/ticket?code={mine['code']}")
-                body = student_page(query)
-            elif path == "/ticket":
-                mine = parking.find_by_code(query.get("code", [""])[0])
-                if not mine:
-                    return self.go("/student", error="This ticket is no longer active")
-                body = ticket_page(mine)
-            elif path == "/login":
+            if path == "/login":
                 body = login_page(query)
             elif path in GUARD_PAGES or path == "/data.csv":
                 if not guard:
@@ -499,28 +427,17 @@ class Handler(BaseHTTPRequestHandler):
             SESSIONS.add(session)
             return self.go("/", cookie=f"guard={session}")
 
-        if path == "/checkin":
-            with DATA_LOCK:
-                try:
-                    # Tapping twice must not take two spots.
-                    e = (parking.find_by_code(self.cookie("ticket"))
-                         or parking.park(get("department"), get("planned_out")))
-                except ValueError as problem:
-                    return self.go("/student", error=str(problem))
-            return self.go(f"/ticket?code={e['code']}", cookie=f"ticket={e['code']}")
-
-        if path in GUARD_ACTIONS and not self.is_guard():
-            return self.go("/login", error="Please sign in")
-        action = STUDENT_ACTIONS.get(path) or GUARD_ACTIONS.get(path)
+        action = GUARD_ACTIONS.get(path)
         if not action:
             return self.send_error(404)
+        if not self.is_guard():
+            return self.go("/login", error="Please sign in")
         try:
             with DATA_LOCK:
                 url, message = action(get)
             self.go(url, ok=message)
         except ValueError as problem:
-            back = "/student" if path in STUDENT_ACTIONS else path if path in GUARD_PAGES else "/"
-            self.go(back, error=str(problem))
+            self.go(path if path in GUARD_PAGES else "/", error=str(problem))
 
 
 class Server(ThreadingHTTPServer):
@@ -544,7 +461,7 @@ def wifi_address():
 def main():
     global DEMO
     parser = argparse.ArgumentParser(description="PES bike parking website")
-    parser.add_argument("--share", action="store_true", help="let phones on the same Wi-Fi open it")
+    parser.add_argument("--share", action="store_true", help="let Suraj open it on a phone on the same Wi-Fi")
     parser.add_argument("--open", action="store_true", help="open it in the browser")
     parser.add_argument("--demo", action="store_true", help="made-up bikes in a temporary folder")
     parser.add_argument("--port", type=int)
@@ -564,8 +481,7 @@ def main():
     if DEMO:
         print(f"DEMO with made-up bikes: http://{address}:{port}")
     else:
-        print(f"Suraj:    http://{address}:{port}   PIN: {get_pin()}")
-        print(f"Students: http://{address}:{port}/student   (optional)")
+        print(f"Suraj: http://{address}:{port}   PIN: {get_pin()}")
     print("Press Ctrl+C to stop.", flush=True)
     if args.open:
         webbrowser.open(f"http://localhost:{port}/")

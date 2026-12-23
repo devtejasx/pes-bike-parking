@@ -3,7 +3,6 @@ import csv
 import json
 import os
 import re
-import secrets
 from datetime import datetime
 from statistics import median_low
 
@@ -122,11 +121,9 @@ def save_settings(departments, sizes, exit_row, now=None):
 # ---------- STORAGE ----------
 
 COLUMNS = ["id", "date", "department", "suggested_spot", "spot", "time_in",
-           "planned_out", "blocked_at", "actual_out", "bikes_moved",
-           "wait_minutes", "source", "code"]
+           "planned_out", "actual_out", "bikes_moved", "wait_minutes", "source"]
 # spot is like F-B09: first floor, row B, spot 9. For riders it is near, middle or far.
 # source is "gate" (logged live with this tool) or "rider" (a rider's reply)
-# code is the secret part of a student's ticket link. It is wiped when they leave.
 
 
 def read_file():
@@ -222,11 +219,10 @@ def check_row(e):
         raise ValueError("spot for a rider must be near, middle or far")
     e["time_in"] = clean_time(e["time_in"], "time_in")
     e["planned_out"] = clean_time(e["planned_out"], "planned_out")
-    for name in ("actual_out", "blocked_at"):
-        if e[name]:
-            e[name] = clean_time(e[name], name)
-            if e[name] < e["time_in"]:
-                raise ValueError(f"{name} is before time_in")
+    if e["actual_out"]:
+        e["actual_out"] = clean_time(e["actual_out"], "actual_out")
+        if e["actual_out"] < e["time_in"]:
+            raise ValueError("actual_out is before time_in")
     if e["planned_out"] <= e["time_in"]:
         raise ValueError("planned_out is not after time_in")
     e["bikes_moved"] = clean_count(e["bikes_moved"], "bikes_moved")
@@ -347,9 +343,8 @@ def park(department, planned_out="", spot="", now=None):
 
     entry = dict(id=next_id(entries), date=today, department=department,
                  suggested_spot=suggested, spot=spot, time_in=time_in,
-                 planned_out=leaving, blocked_at="", actual_out="",
-                 bikes_moved="", wait_minutes="", source="gate",
-                 code=secrets.token_urlsafe(12))
+                 planned_out=leaving, actual_out="", bikes_moved="",
+                 wait_minutes="", source="gate")
     save(entries + [entry])
     return entry
 
@@ -370,13 +365,8 @@ def leave(ticket, bikes_moved="", wait_minutes="", now=None):
     for e in parked_now(entries, now.strftime("%Y-%m-%d")):
         if e["id"] == str(ticket).strip():
             e["bikes_moved"] = clean_count(bikes_moved, "Bikes moved")
-            typed = clean_count(wait_minutes, "Minutes waited")
-            if typed:
-                e["wait_minutes"] = typed
-            elif is_blocked(e):
-                e["wait_minutes"] = waited(e, now)
+            e["wait_minutes"] = clean_count(wait_minutes, "Minutes waited")
             e["actual_out"] = now.strftime("%H:%M")
-            e["code"] = ""
             save(entries)
             return e
     raise ValueError("No parked bike has that ticket number today")
@@ -390,58 +380,10 @@ def undo_leave(ticket, now=None):
         if e["id"] == str(ticket).strip() and e["date"] == today and e["actual_out"] and e["source"] == "gate":
             if e["spot"] in taken_spots(entries, today):
                 raise ValueError(f"Another bike is in {e['spot']} now, so this cannot be undone")
-            e["actual_out"] = e["bikes_moved"] = ""
-            if not e["blocked_at"]:
-                e["wait_minutes"] = ""
+            e["actual_out"] = e["bikes_moved"] = e["wait_minutes"] = ""
             save(entries)
             return e
     raise ValueError("That cannot be undone")
-
-
-def is_blocked(entry):
-    """Asked for help and nobody has marked it done yet."""
-    return bool(entry["blocked_at"]) and entry["wait_minutes"] == ""
-
-
-def waited(entry, now):
-    return str(max(0, minutes(now.strftime("%H:%M")) - minutes(entry["blocked_at"])))
-
-
-def find_by_code(code, now=None):
-    today = (now or clock()).strftime("%Y-%m-%d")
-    for e in parked_now(load(), today):
-        if code and e["code"] == code:
-            return e
-    return None
-
-
-def change_parked(ticket, change, now):
-    """Run change(entry) on one parked bike and save it."""
-    entries = load()
-    for e in parked_now(entries, now.strftime("%Y-%m-%d")):
-        if e["id"] == str(ticket).strip():
-            change(e)
-            save(entries)
-            return e
-    raise ValueError("No parked bike has that ticket number today")
-
-
-def ask_help(ticket, now=None):
-    now = now or clock()
-
-    def change(e):
-        if not e["blocked_at"] or not is_blocked(e):
-            e["blocked_at"], e["wait_minutes"] = now.strftime("%H:%M"), ""
-    return change_parked(ticket, change, now)
-
-
-def help_done(ticket, now=None):
-    now = now or clock()
-
-    def change(e):
-        if is_blocked(e):
-            e["wait_minutes"] = waited(e, now)
-    return change_parked(ticket, change, now)
 
 
 def cancel(ticket, now=None):
@@ -477,11 +419,11 @@ def add_reply(date, department, place, time_in, planned_out,
     entries = load()
     entry = dict(id=next_id(entries), date=day.strftime("%Y-%m-%d"),
                  department=department, suggested_spot="", spot=place,
-                 time_in=time_in, planned_out=planned_out, blocked_at="",
+                 time_in=time_in, planned_out=planned_out,
                  actual_out=actual_out,
                  bikes_moved=clean_count(bikes_moved, "Bikes moved"),
                  wait_minutes=clean_count(wait_minutes, "Minutes waited"),
-                 source="rider", code="")
+                 source="rider")
     save(entries + [entry])
     return entry
 
