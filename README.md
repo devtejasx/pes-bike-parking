@@ -5,9 +5,9 @@ blocked because people who leave late park in the way of people who leave early.
 The tool gives each bike a row based on when it will leave, and lets a blocked
 student call Suraj from their phone.
 
-I spoke to Suraj on 22 December 2026. He said students whose classes end late park
-near the exit, and students whose classes end earlier park far inside. So the people
-who leave first are stuck behind the people who leave last. The tool turns this around.
+I spoke to Suraj on 22 December 2026 at 5 PM. Suraj said there is no order in the parking,
+people from every department park anywhere, and it is very chaotic when bikes are taken out.
+The tool creates an order: the bikes that leave first get the rows nearest the exit.
 
 ## Run it
 
