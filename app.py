@@ -241,6 +241,12 @@ def history_page(query):
 
     departments = "".join(f"<tr><td>{escape(n)}</td><td>{count}</td><td>{late(value)}</td></tr>"
                           for n, count, value in r["departments"])
+    groups = "".join(f"<tr><td>{name.replace(parking.EARLY, nice_time(parking.EARLY))}</td><td>{count}</td><td>{moved}</td></tr>"
+                     for name, count, moved in r["groups"] if count)
+    doubt = ('<p class="msg warn">Bikes near the exit were not easier to take out. Test the main rule more.</p>'
+             if r["rule_in_doubt"] else "")
+    findings = (f"<section><h2>Bikes moved, on average</h2><table><tr><th>Group</th><th>Entries</th><th>Bikes moved</th></tr>"
+                f"{groups}</table>{doubt}</section>") if groups else ""
     lines = "".join(
         f"<tr><td>{nice_date(e['date'])}</td><td>{escape(e['department'])}</td><td><b>{e['spot']}</b></td>"
         f"<td>{nice_time(e['time_in'])}</td><td>{nice_time(e['planned_out'])}</td>"
@@ -250,7 +256,7 @@ def history_page(query):
     return f"""{warning}{problems}<div class="stats">
 <section><b>{r['entries']}</b>entries</section>
 <section><b>{r['had_to_move']} of {r['moved_known']}</b>had to move another bike</section>
-<section><b>{wait}</b>average wait when blocked</section></div>
+<section><b>{wait}</b>average wait</section></div>{findings}
 <section><div class="head"><h2>All bikes</h2><a class="button" href="/data.csv">Download data.csv</a></div>
 <div class="scroll"><table class="list"><tr><th>Date</th><th>Course</th><th>Spot</th><th>Came in</th><th>Planned</th><th>Left</th>
 <th>Bikes moved</th><th>Minutes waited</th><th>From</th></tr>{lines}</table></div></section>

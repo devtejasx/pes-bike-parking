@@ -128,6 +128,24 @@ class ParkingTests(Base):
         self.assertIsNone(r["average_wait"])
         self.assertFalse(r["enough"])
 
+    def add_trips(self, *trips):
+        for place, left, moved in trips:
+            parking.add_reply("2026-01-05", "BTech", place, "07:50", "13:00", left, moved, now=AFTERNOON)
+        return parking.report(parking.load())
+
+    def test_report_compares_early_with_late(self):
+        r = self.add_trips(("near", "13:05", "6"), ("far", "14:59", "4"), ("far", "15:00", "1"), ("far", "13:05", ""))
+        self.assertEqual(r["groups"][:2], [("Left before 15:00", 2, 5.0), ("Left at 15:00 or later", 1, 1.0)])
+        self.addCleanup(setattr, parking, "EARLY", parking.EARLY)
+        parking.EARLY = "14:00"
+        self.assertEqual(parking.moved_by_group(parking.load())[0], ("Left before 14:00", 1, 6.0))
+
+    def test_report_says_when_the_main_rule_is_in_doubt(self):
+        near, far = [("near", "13:05", "3")] * 3, [("far", "13:05", "2")] * 3
+        self.assertFalse(self.add_trips(*near, *far[:2])["rule_in_doubt"])   # too few to say
+        self.assertTrue(self.add_trips(far[0])["rule_in_doubt"])
+        self.assertFalse(self.add_trips(*[("far", "13:05", "9")] * 3)["rule_in_doubt"])
+
     def test_cancel_frees_the_space(self):
         e = parking.park("BTech", now=MORNING)
         parking.cancel(e["id"], now=MORNING)

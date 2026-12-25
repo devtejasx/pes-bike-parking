@@ -33,6 +33,7 @@ EXIT_ROW = "B"
 
 MIN_ENTRIES = 20  # the report warns when there are fewer than this
 MIN_TO_LEARN = 3  # real leaving times needed before we trust them over the timetable
+EARLY = "15:00"   # the report compares people who left before this with people who left later
 
 
 def distance(row, number, sizes):
@@ -439,6 +440,28 @@ def average(numbers):
     return round(sum(numbers) / len(numbers), 1) if numbers else None
 
 
+def moved_by_group(entries):
+    """[(group, how many entries, average bikes moved)]. Blank answers are left out, not counted as 0."""
+    groups = [(f"Left before {EARLY}", lambda e: e["actual_out"] < EARLY),
+              (f"Left at {EARLY} or later", lambda e: e["actual_out"] >= EARLY),
+              ("Parked near the exit", lambda e: e["spot"] == "near"),
+              ("Parked in the middle", lambda e: e["spot"] == "middle"),
+              ("Parked far inside", lambda e: e["spot"] == "far")]
+    known = [e for e in entries if e["bikes_moved"] != "" and e["actual_out"]]
+    result = []
+    for name, belongs in groups:
+        moved = [int(e["bikes_moved"]) for e in known if belongs(e)]
+        result.append((name, len(moved), average(moved)))
+    return result
+
+
+def rule_in_doubt(groups):
+    """True if bikes near the exit were not easier to take out. Then the main rule needs more testing."""
+    found = {name: (count, moved) for name, count, moved in groups}
+    (near, near_moved), (far, far_moved) = found["Parked near the exit"], found["Parked far inside"]
+    return min(near, far) >= MIN_TO_LEARN and near_moved >= far_moved
+
+
 def report(entries):
     moved = [int(e["bikes_moved"]) for e in entries if e["bikes_moved"] != ""]
     waits = [int(e["wait_minutes"]) for e in entries if e["wait_minutes"] != ""]
@@ -448,6 +471,7 @@ def report(entries):
         late = [minutes(e["actual_out"]) - minutes(e["planned_out"])
                 for e in mine if e["actual_out"]]
         departments.append((name, len(mine), average(late)))
+    groups = moved_by_group(entries)
     return {
         "entries": len(entries),
         "enough": len(entries) >= MIN_ENTRIES,
@@ -455,6 +479,8 @@ def report(entries):
         "had_to_move": sum(1 for m in moved if m > 0),
         "average_wait": average(waits),
         "departments": departments,
+        "groups": groups,
+        "rule_in_doubt": rule_in_doubt(groups),
     }
 
 
@@ -467,6 +493,15 @@ def print_report():
     if not r["enough"]:
         print(f"WARNING: fewer than {MIN_ENTRIES} entries. Do not trust this yet.")
     print(f"Had to move a bike: {r['had_to_move']} of {r['moved_known']} who answered")
+    if r["average_wait"] is not None:
+        print(f"Average wait: {r['average_wait']} minutes")
+    if r["moved_known"]:
+        print("\nBIKES MOVED, ON AVERAGE")
+        for name, count, moved in r["groups"]:
+            if count:
+                print(f"  {name:24} {moved:4}   ({count} entries)")
+    if r["rule_in_doubt"]:
+        print("  WARNING: bikes near the exit were not easier to take out. Test the main rule more.")
     print("\nWHERE EACH DEPARTMENT SHOULD PARK (numbers start at the exit)")
     usual = leaving_times(entries)
     for name, time in sorted(usual.items(), key=lambda item: item[1]):

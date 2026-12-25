@@ -73,6 +73,15 @@ this is the output from 24 December. BBA has only 2 entries, so it still uses th
 
     Entries used: 20   Bad rows skipped: 0
     Had to move a bike: 14 of 20 who answered
+    Average wait: 11.4 minutes
+
+    BIKES MOVED, ON AVERAGE
+      Left before 15:00         5.6   (10 entries)
+      Left at 15:00 or later    1.1   (10 entries)
+      Parked near the exit      3.7   (7 entries)
+      Parked in the middle      3.7   (6 entries)
+      Parked far inside         2.7   (7 entries)
+      WARNING: bikes near the exit were not easier to take out. Test the main rule more.
 
     WHERE EACH DEPARTMENT SHOULD PARK (numbers start at the exit)
       BTech, leaves 13:50 (real leaving times)
@@ -94,8 +103,15 @@ this is the output from 24 December. BBA has only 2 entries, so it still uses th
           Ground floor: row A 53-60, row C 53-60, all of row E
           First floor: row A 52-60, row C 52-60, all of row E
 
-In these entries, people who left before 3 PM moved 5.6 bikes on average, and people who left
-later moved 1.1.
+So leaving early really is harder: people who left before 3 PM moved about 5 times as many bikes. But
+parking near the exit did not help, so the tool prints a warning about its own main rule.
+
+## Changing it
+
+- **Class times, row sizes and the exit row:** on the Settings page.
+- **The other numbers** are at the top of `parking.py`: `EARLY` (what counts as leaving early),
+  `MIN_ENTRIES` (when the report stops warning) and `MIN_TO_LEARN` (how many real leaving times it needs
+  before it trusts them more than the timetable).
 
 ## What it gets wrong
 
@@ -110,7 +126,7 @@ later moved 1.1.
 - It cannot tell which exact bike is blocking which.
 - **Nearest the exit may not mean easiest to leave.** In a survey at another college, people who
   parked at the front had more trouble getting out (see `research.md`). My entries agree: people near
-  the exit moved 3.7 bikes on average, and people inside moved 2.7.
+  the exit moved 3.7 bikes on average, and people inside moved 2.7. The report warns about this.
 - The spots have no numbers painted on them, so riders must count or follow the colours.
 - Equal parts are a guess. Departments do not have equal numbers of bikes.
 - Riders' replies are from memory, not measured.
