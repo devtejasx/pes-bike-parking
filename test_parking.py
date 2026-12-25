@@ -1,4 +1,5 @@
 import http.client
+import re
 import tempfile
 import threading
 import unittest
@@ -162,6 +163,56 @@ class ParkingTests(Base):
             with self.assertRaises(ValueError):
                 parking.save_settings(departments, new, exit_row, now=MORNING)
 
+    def test_renaming_a_department_keeps_its_history(self):
+        parking.park("Law", spot="F-B09", now=MORNING)
+        parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00", "14:10", now=MORNING)
+        parking.add_reply("2026-01-04", "BTech", "far", "07:50", "14:00", "14:10", now=MORNING)
+        new = [("BTech", "13:15"), ("LLB", "16:00")]
+        parking.save_settings(new, parking.SIZES, "B", {"Law": "LLB"}, now=MORNING)
+        entries, bad = parking.read_file()
+        self.assertEqual(([e["department"] for e in entries], bad), (["LLB", "LLB", "BTech"], []))
+
+    def test_swapping_two_names(self):
+        parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00", now=MORNING)
+        parking.add_reply("2026-01-04", "BTech", "far", "07:50", "14:00", now=MORNING)
+        parking.save_settings([("Law", "13:15"), ("BTech", "16:00")], parking.SIZES, "B", {"BTech": "Law", "Law": "BTech"}, now=MORNING)
+        self.assertEqual([e["department"] for e in parking.load()], ["BTech", "Law"])
+
+    def test_removing_a_department_keeps_its_history(self):
+        parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00", now=MORNING)
+        parking.save_settings([("BTech", "13:15")], parking.SIZES, "B", now=MORNING)
+        parking.load_settings()  # like starting the app again
+        self.assertEqual((len(parking.load()), parking.read_file()[1]), (1, []))
+        with self.assertRaises(ValueError):
+            parking.park("Law", now=MORNING)
+
+    def test_damaged_settings_do_not_stop_the_tool(self):
+        for text in ("", "{half", "[]", '{"departments": {"BTech": "1pm"}, "sizes": {}, "exit_row": "B"}', '{"departments": 5}'):
+            with open(parking.SETTINGS_FILE, "w", encoding="utf-8") as f:
+                f.write(text)
+            parking.load_settings()
+            self.assertIn("damaged", parking.SETTINGS_PROBLEM)
+            self.assertEqual((len(parking.DEPARTMENTS), len(parking.SPOTS)), (6, 440))
+        parking.save_settings(parking.DEPARTMENTS.items(), parking.SIZES, "B", now=MORNING)
+        parking.load_settings()
+        self.assertEqual(parking.SETTINGS_PROBLEM, "")
+
+    def test_end_of_day_and_undo(self):
+        parking.clock = lambda: AFTERNOON
+        self.addCleanup(setattr, parking, "clock", datetime.now)
+        parking.park("BTech", spot="F-B09", now=datetime(2026, 1, 4, 8, 0))   # forgotten yesterday
+        gone = parking.park("BTech", spot="F-B09", now=MORNING)
+        parking.leave(gone["id"], "2", now=AFTERNOON)
+        parking.park("Law", spot="F-C01", now=MORNING)
+        parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00")       # a rider who did not say when
+        self.assertEqual(parking.end_day(), 2)
+        self.assertEqual([e["actual_out"] for e in parking.load()], ["unknown", "13:10", "unknown", ""])
+        self.assertEqual(parking.parked_now(parking.load(), "2026-01-05"), [])
+        self.assertEqual(parking.leaving_times(parking.load())["BTech"], "13:15")  # unknown is never used as a time
+        self.assertEqual(parking.report(parking.load())["moved_known"], 1)
+        self.assertEqual(parking.undo_end_day(), 1)
+        self.assertEqual([e["spot"] for e in parking.parked_now(parking.load(), "2026-01-05")], ["F-C01"])
+
     def test_spot_with_a_bike_cannot_be_removed(self):
         parking.park("BTech", spot="G-A60", now=MORNING)
         with self.assertRaises(ValueError):
@@ -256,6 +307,33 @@ class WebsiteTests(Base):
         self.assertEqual(parking.load()[0]["actual_out"], "")
         self.ask("POST", "/undo", {"kind": "in", "ticket": "1"}, guard)
         self.assertEqual(parking.load(), [])
+
+    def test_a_double_tap_saves_one_bike(self):
+        guard = self.sign_in()
+        number = re.search(r'name="once" value="(\w+)"', self.ask("GET", "/", cookie=guard)[3])[1]
+        first, second = [self.ask("POST", "/park", {"department": "BTech", "once": number}, guard)[1] for _ in range(2)]
+        self.assertEqual((first, second, len(parking.load())), ("/?in=1", "/?in=1", 1))
+        self.ask("POST", "/out", {"spot": "F-Z99", "once": "x"}, guard)      # a mistake can be sent again
+        spot = parking.load()[0]["spot"]
+        self.assertEqual(self.ask("POST", "/out", {"spot": spot, "once": "x"}, guard)[1], "/?out=1")
+
+    def test_settings_page_renames(self):
+        guard = self.sign_in()
+        parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00", now=MORNING)
+        names = [n if n != "Law" else "LLB" for n in parking.DEPARTMENTS]
+        form = [("was", n) for n in parking.DEPARTMENTS] + [("name", n) for n in names]
+        form += [("time", t) for t in parking.DEPARTMENTS.values()] + list(parking.SIZES.items()) + [("exit_row", "B")]
+        self.assertIn("saved", self.ask("POST", "/settings", form, guard)[1])
+        self.assertEqual(parking.load()[0]["department"], "LLB")
+
+    def test_end_of_day_button(self):
+        guard = self.sign_in()
+        self.ask("POST", "/park", {"department": "BTech"}, guard)
+        self.assertIn("Mark all 1 as gone", self.ask("GET", "/", cookie=guard)[3])
+        self.ask("POST", "/end-day", {"x": "1"}, guard)
+        self.assertIn("Undo end of day (1 bikes)", self.ask("GET", "/", cookie=guard)[3])
+        self.ask("POST", "/undo-end-day", {"x": "1"}, guard)
+        self.assertEqual(parking.load()[0]["actual_out"], "")
 
     def test_other_time_wins(self):
         self.ask("POST", "/park", {"department": "BTech", "planned_out": "13:15", "other_time": "11:00"}, self.sign_in())

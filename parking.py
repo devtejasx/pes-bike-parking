@@ -1,5 +1,6 @@
 """Rules and storage for the parking tool. No web code in here."""
 import csv
+import io
 import json
 import os
 import re
@@ -61,6 +62,8 @@ def make_spots():
 
 SIZES = {f"{floor}-{row}": size for floor in FLOORS for row, size in ROW_SIZES.items()}
 SPOTS = make_spots()
+REMOVED = []            # departments taken off the list. Their old entries still count
+SETTINGS_PROBLEM = ""   # what the pages say when settings.json cannot be used
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -78,21 +81,29 @@ use_folder(os.environ.get("PARKING_FOLDER", HERE))
 clock = datetime.now  # the demo replaces this
 
 
-def use_settings(departments, sizes, exit_row):
-    global DEPARTMENTS, SIZES, EXIT_ROW, SPOTS
-    DEPARTMENTS, SIZES, EXIT_ROW = dict(departments), dict(sizes), exit_row
+def use_settings(departments, sizes, exit_row, removed=()):
+    global DEPARTMENTS, SIZES, EXIT_ROW, REMOVED, SPOTS
+    DEPARTMENTS, SIZES, EXIT_ROW, REMOVED = dict(departments), dict(sizes), exit_row, list(removed)
     SPOTS = make_spots()
 
 
 def load_settings():
-    if os.path.exists(SETTINGS_FILE):
+    """Use settings.json. If it is damaged, start with the usual settings and say so."""
+    global SETTINGS_PROBLEM
+    SETTINGS_PROBLEM = ""
+    if not os.path.exists(SETTINGS_FILE):
+        return
+    try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
-        use_settings(saved["departments"], saved["sizes"], saved["exit_row"])
+        times, counts = check_settings(saved["departments"].items(), saved["sizes"], saved["exit_row"])
+        use_settings(times, counts, saved["exit_row"], [str(name) for name in saved.get("removed", [])])
+    except (ValueError, KeyError, TypeError, AttributeError):  # half a file, or edited by hand
+        SETTINGS_PROBLEM = "settings.json is damaged, so the starting settings are in use. Check them and press Save settings."
 
 
-def save_settings(departments, sizes, exit_row, now=None):
-    """departments is [(name, time)], sizes is {"G-A": "60", ...}. A row with 0 is closed."""
+def check_settings(departments, sizes, exit_row):
+    """Return ({name: time}, {row: size}), or raise ValueError saying what is wrong."""
     times, counts = {}, {}
     for name, time in departments:
         name = name.strip()
@@ -109,22 +120,55 @@ def save_settings(departments, sizes, exit_row, now=None):
         raise ValueError("At least one department and one spot are needed")
     if exit_row not in ("A", "B", "C"):
         raise ValueError("Choose which row is level with the exit")
-    for e in parked_now(load(), (now or clock()).strftime("%Y-%m-%d")):
+    return times, counts
+
+
+def save_settings(departments, sizes, exit_row, renamed=None, now=None):
+    """departments is [(name, time)], sizes is {"G-A": "60", ...}. A row with 0 is closed.
+
+    renamed is {old name: new name}. Old entries move to the new name, so no history is lost.
+    """
+    global SETTINGS_PROBLEM
+    times, counts = check_settings(departments, sizes, exit_row)
+    renamed = {old: new for old, new in (renamed or {}).items() if old in DEPARTMENTS and new in times}
+    entries = load()
+    for e in entries:
+        e["department"] = renamed.get(e["department"], e["department"])
+    for e in parked_now(entries, (now or clock()).strftime("%Y-%m-%d")):
         row, number = e["spot"][:3], int(e["spot"][3:])
         if number > counts.get(row, 0):
             raise ValueError(f"{e['spot']} still has a bike in it, so it cannot be removed")
         if e["department"] not in times:
             raise ValueError(f"{e['department']} still has bikes parked, so it cannot be removed")
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump({"departments": times, "sizes": counts, "exit_row": exit_row}, f, indent=2)
-    use_settings(times, counts, exit_row)
+    if renamed:
+        save(entries)  # before the new names are used, so the old rows are still understood
+    gone = {*REMOVED, *DEPARTMENTS} - set(times) - set(renamed)
+    write_safely(SETTINGS_FILE, json.dumps({"departments": times, "sizes": counts, "exit_row": exit_row,
+                                            "removed": sorted(gone)}, indent=2))
+    use_settings(times, counts, exit_row, sorted(gone))
+    SETTINGS_PROBLEM = ""
+
+
+def write_safely(path, text):
+    """Write a new file first and then swap it in, so a crash cannot leave half a file."""
+    with open(path + ".tmp", "w", newline="", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
 
 # ---------- STORAGE ----------
 
 COLUMNS = ["id", "date", "department", "suggested_spot", "spot", "time_in",
            "planned_out", "actual_out", "bikes_moved", "wait_minutes", "source"]
 # spot is like F-B09: first floor, row B, spot 9. For riders it is near, middle or far.
+# actual_out is blank while a bike is parked. "unknown" means it left but nobody marked when.
 # source is "gate" (logged live with this tool) or "rider" (a rider's reply)
+UNKNOWN = "unknown"
+
+
+def left_at(e):
+    """The real leaving time, or "" if it is not known."""
+    return "" if e["actual_out"] == UNKNOWN else e["actual_out"]
 
 
 def read_file():
@@ -161,13 +205,12 @@ def load():
 
 def save(entries):
     bad = read_file()[1]  # keep bad rows at the end so a person can fix them
-    temp = DATA_FILE + ".tmp"
-    with open(temp, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, COLUMNS)
-        writer.writeheader()
-        writer.writerows(entries)
-        csv.writer(f).writerows(values for _, _, values in bad)
-    os.replace(temp, DATA_FILE)  # a crash cannot leave half a file
+    out = io.StringIO()
+    writer = csv.DictWriter(out, COLUMNS)
+    writer.writeheader()
+    writer.writerows(entries)
+    csv.writer(out).writerows(values for _, _, values in bad)
+    write_safely(DATA_FILE, out.getvalue())
 
 
 # ---------- CHECKING INPUT ----------
@@ -210,7 +253,7 @@ def check_row(e):
     if day.date() > clock().date():
         raise ValueError("date is in the future")
     e["date"] = day.strftime("%Y-%m-%d")
-    if e["department"] not in DEPARTMENTS:
+    if e["department"] not in DEPARTMENTS and e["department"] not in REMOVED:
         raise ValueError(f"unknown department '{e['department']}'")
     if e["source"] not in ("gate", "rider"):
         raise ValueError("source must be gate or rider")
@@ -220,7 +263,7 @@ def check_row(e):
         raise ValueError("spot for a rider must be near, middle or far")
     e["time_in"] = clean_time(e["time_in"], "time_in")
     e["planned_out"] = clean_time(e["planned_out"], "planned_out")
-    if e["actual_out"]:
+    if left_at(e):
         e["actual_out"] = clean_time(e["actual_out"], "actual_out")
         if e["actual_out"] < e["time_in"]:
             raise ValueError("actual_out is before time_in")
@@ -243,8 +286,8 @@ def leaving_times(entries):
     today = clock().strftime("%Y-%m-%d")
     times = {}
     for name, timetable in DEPARTMENTS.items():
-        real = [e["actual_out"] for e in entries
-                if e["department"] == name and e["actual_out"] and e["date"] != today]
+        real = [left_at(e) for e in entries
+                if e["department"] == name and left_at(e) and e["date"] != today]
         times[name] = median_low(real) if len(real) >= MIN_TO_LEARN else timetable
     return times
 
@@ -387,6 +430,31 @@ def undo_leave(ticket, now=None):
     raise ValueError("That cannot be undone")
 
 
+def end_day():
+    """Mark every bike that nobody marked out, today and before. The leaving time is not known, so it is not made up."""
+    entries = load()
+    left = [e for e in entries if e["source"] == "gate" and not e["actual_out"]]
+    for e in left:
+        e["actual_out"] = UNKNOWN
+    if left:
+        save(entries)
+    return len(left)
+
+
+def undo_end_day(now=None):
+    """Put today's bikes back if End of day was pressed too early."""
+    today = (now or clock()).strftime("%Y-%m-%d")
+    entries = load()
+    taken, back = taken_spots(entries, today), 0
+    for e in entries:
+        if e["source"] == "gate" and e["date"] == today and e["actual_out"] == UNKNOWN and e["spot"] not in taken:
+            e["actual_out"] = ""
+            back += 1
+    if back:
+        save(entries)
+    return back
+
+
 def cancel(ticket, now=None):
     """Remove a bike that was logged by mistake."""
     now = now or clock()
@@ -447,7 +515,7 @@ def moved_by_group(entries):
               ("Parked near the exit", lambda e: e["spot"] == "near"),
               ("Parked in the middle", lambda e: e["spot"] == "middle"),
               ("Parked far inside", lambda e: e["spot"] == "far")]
-    known = [e for e in entries if e["bikes_moved"] != "" and e["actual_out"]]
+    known = [e for e in entries if e["bikes_moved"] != "" and left_at(e)]
     result = []
     for name, belongs in groups:
         moved = [int(e["bikes_moved"]) for e in known if belongs(e)]
@@ -469,7 +537,7 @@ def report(entries):
     for name in DEPARTMENTS:
         mine = [e for e in entries if e["department"] == name]
         late = [minutes(e["actual_out"]) - minutes(e["planned_out"])
-                for e in mine if e["actual_out"]]
+                for e in mine if left_at(e)]
         departments.append((name, len(mine), average(late)))
     groups = moved_by_group(entries)
     return {
@@ -487,6 +555,8 @@ def report(entries):
 def print_report():
     entries, bad = read_file()
     r = report(entries)
+    if SETTINGS_PROBLEM:
+        print(f"WARNING: {SETTINGS_PROBLEM}")
     print(f"Entries used: {r['entries']}   Bad rows skipped: {len(bad)}")
     for line, reason, _ in bad:
         print(f"  Line {line}: {reason}")

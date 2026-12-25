@@ -22,9 +22,10 @@ PORT = 8130
 DEMO_PORT = 8131
 DEMO = False                   # True shows a banner, skips the PIN and never touches data.csv
 SESSIONS = set()               # guards who are signed in, until the app restarts
+DONE = {}                      # forms already handled, so a double tap cannot save a bike twice
 DATA_LOCK = threading.Lock()   # one change at a time, so two bikes cannot clash
 PIN_LOCK = threading.Lock()    # one PIN try at a time
-FILES = {"/style.css": "text/css", "/gate.js": "text/javascript"}
+FILES = {"/style.css": "text/css", "/gate.js": "text/javascript", "/taps.js": "text/javascript"}
 COLOURS = 5                    # zones after the fifth are all grey
 
 
@@ -45,6 +46,8 @@ def today():
 
 def nice_time(text):
     """13:15 becomes 1:15 PM."""
+    if text == parking.UNKNOWN:
+        return "Not known"
     return datetime.strptime(text, "%H:%M").strftime("%I:%M %p").lstrip("0") if text else ""
 
 
@@ -63,6 +66,11 @@ def colour(zone):
     return f"c{min(zone, COLOURS)}"
 
 
+def once():
+    """A number for one form. A second tap sends the same number and is not saved again."""
+    return f'<input type="hidden" name="once" value="{secrets.token_hex(8)}">'
+
+
 GUARD_LINKS = [("/", "Gate"), ("/sign", "Gate sign"), ("/history", "History"),
                ("/reply", "Rider replies"), ("/settings", "Settings")]
 
@@ -76,12 +84,15 @@ def page(path, body, query, guard):
         message = f'<div class="msg" role="status">{escape(query["ok"][0])}</div>'
     if query.get("error"):
         message = f'<div class="msg bad" role="alert">{escape(query["error"][0])}</div>'
+    if guard and parking.SETTINGS_PROBLEM:
+        message += f'<div class="msg bad" role="alert">{escape(parking.SETTINGS_PROBLEM)}</div>'
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>PES bike parking</title><link rel="icon" href="data:,">'
             f'<link rel="stylesheet" href="/style.css"></head><body>{banner}'
             f"<header><b>PES Bike Parking</b><nav>{links}</nav></header>"
-            f'<main class="{"wide" if path == "/" else "narrow"}">{message}{body}</main></body></html>')
+            f'<main class="{"wide" if path == "/" else "narrow"}">{message}{body}</main>'
+            f'<script src="/taps.js"></script></body></html>')
 
 
 # ---------- GATE PAGE: THE GUARD'S MAIN SCREEN ----------
@@ -100,12 +111,12 @@ def bike_in_form(usual):
 <fieldset><legend>1. Which department?</legend><div class="tiles">{departments}</div></fieldset>
 <fieldset><legend>2. When will you leave?</legend><div class="tiles">{times}
 <label class="other">Other <input type="time" name="other_time" min="{now}" aria-label="Another leaving time"></label></div></fieldset>
-<input type="hidden" name="spot"><p id="chosen" hidden></p>
+<input type="hidden" name="spot">{once()}<p id="chosen" hidden></p>
 <button class="go">Give a spot</button></form>"""
 
 
 def bike_out_form():
-    return """<form method="post" action="/out" id="out-form">
+    return f"""<form method="post" action="/out" id="out-form">{once()}
 <label>Spot <input name="spot" class="plate-in" placeholder="F-B09" autocomplete="off" autocapitalize="characters" required></label>
 <p id="leaving" class="soft">Type the spot, or tap the bike on the map.</p>
 <div class="two"><label>Bikes moved <input name="bikes_moved" inputmode="numeric" placeholder="0 if none"></label>
@@ -123,7 +134,7 @@ def last_action(entries, query):
                 when = f"In: {nice_date(e['date'])} {nice_time(e['time_in'])}"
                 if kind == "out":
                     when += f"<br>Out: {nice_date(e['date'])} {nice_time(e['actual_out'])}"
-                return f"""<div class="result" role="status"><h2>{"Park at" if kind == "in" else "Bike left"}</h2>
+                return f"""<div class="result new" role="status"><h2>{"Park at" if kind == "in" else "Bike left"}</h2>
 <div class="plate{'' if kind == "in" else " gone"}">{e['spot']}</div>
 <p>{spot_name(e['spot'])}<br>{about}<br>{when}</p>
 <form method="post" action="/undo"><input type="hidden" name="kind" value="{kind}">
@@ -188,6 +199,19 @@ Before you put it up, check that the exit and the rows are drawn where they real
 <p>Leaving at a different time today? Use the colour for that time. Not sure? Ask the guard.</p></section>"""
 
 
+def end_of_day(entries):
+    """The last job of the day. It has to be opened first, so it cannot be pressed by mistake."""
+    still_in = sum(1 for e in entries if e["source"] == "gate" and not e["actual_out"])
+    ended = sum(1 for e in entries if e["date"] == today() and e["actual_out"] == parking.UNKNOWN)
+    undo = f"""<form method="post" action="/undo-end-day"><button class="plain">Undo end of day ({ended} bikes)</button></form>""" if ended else ""
+    if not still_in:
+        return f'<section><h2>End of day</h2><p class="soft">No bikes are waiting to be marked out.</p>{undo}</section>'
+    return f"""<section><details{" open" if ended else ""}><summary>End of day</summary>
+<p>{still_in} bikes were never marked out. Press this when the parking is empty. Their leaving time is saved as
+not known, because nobody wrote it down.</p>
+<form method="post" action="/end-day"><button class="go out">Mark all {still_in} as gone</button></form>{undo}</details></section>"""
+
+
 def gate_page(query):
     entries = parking.load()
     taken = parking.taken_spots(entries, today())
@@ -205,7 +229,7 @@ def gate_page(query):
 <input type="radio" name="mode" id="mode-in" checked><input type="radio" name="mode" id="mode-out">
 <div class="modes"><label for="mode-in">Bike in</label><label for="mode-out">Bike out</label></div>
 {bike_in_form(usual)}{bike_out_form()}{result}</section>
-<section><h2>Who leaves when</h2><table id="leaving-table"><tr><th>Course</th><th>Ends</th><th>Next spot</th><th>Inside</th></tr>{leaving}</table></section></div>
+<section><h2>Who leaves when</h2><table id="leaving-table"><tr><th>Course</th><th>Ends</th><th>Next spot</th><th>Inside</th></tr>{leaving}</table></section>{end_of_day(entries)}</div>
 <div class="side"><div id="map" class="side">{maps}</div>
 <p id="readout" class="soft">Solid means a bike is parked. Pale means empty. The colour shows when that zone leaves.</p></div></div>
 <script src="/gate.js"></script>"""
@@ -247,10 +271,13 @@ def history_page(query):
              if r["rule_in_doubt"] else "")
     findings = (f"<section><h2>Bikes moved, on average</h2><table><tr><th>Group</th><th>Entries</th><th>Bikes moved</th></tr>"
                 f"{groups}</table>{doubt}</section>") if groups else ""
+    def left(e):
+        return nice_time(e["actual_out"]) or ("Not yet" if e["date"] == today() else "Not marked out")
+
     lines = "".join(
         f"<tr><td>{nice_date(e['date'])}</td><td>{escape(e['department'])}</td><td><b>{e['spot']}</b></td>"
         f"<td>{nice_time(e['time_in'])}</td><td>{nice_time(e['planned_out'])}</td>"
-        f"<td>{nice_time(e['actual_out']) or 'Not yet'}</td><td>{e['bikes_moved']}</td><td>{e['wait_minutes']}</td>"
+        f"<td>{left(e)}</td><td>{e['bikes_moved']}</td><td>{e['wait_minutes']}</td>"
         f"<td>{'Gate' if e['source'] == 'gate' else 'Rider told us'}</td></tr>"
         for e in reversed(entries)) or '<tr><td colspan="9">No bikes recorded yet.</td></tr>'
     return f"""{warning}{problems}<div class="stats">
@@ -268,7 +295,7 @@ def reply_page(query):
     places = "".join(f"<option value={p}>{p.title()}</option>" for p in parking.RIDER_PLACES)
     return f"""<section><h2>Add what a rider told you</h2>
 <p class="soft">Only for a real trip on a known date. No names or number plates. Leave unknown answers blank.</p>
-<form method="post" action="/reply"><div class="two">
+<form method="post" action="/reply">{once()}<div class="two">
 <label>Date <input type="date" name="date" max="{today()}" required></label>
 <label>Department <select name="department" required><option value="">Choose</option>{departments}</select></label>
 <label>Where, from the exit <select name="place" required><option value="">Choose</option>{places}</select></label>
@@ -282,7 +309,7 @@ def reply_page(query):
 
 def settings_page(query):
     departments = "".join(
-        f'<input name="name" value="{escape(name)}" aria-label="Department"><input type="time" name="time" value="{t}" aria-label="Class ends">'
+        f'<input type="hidden" name="was" value="{escape(name)}"><input name="name" value="{escape(name)}" aria-label="Department"><input type="time" name="time" value="{t}" aria-label="Class ends">'
         for name, t in [*parking.DEPARTMENTS.items(), ("", ""), ("", "")])
     rows = "".join(
         f"<tr><th>{name}</th>" + "".join(
@@ -292,7 +319,8 @@ def settings_page(query):
     exits = "".join(f'<label class="tile"><input type="radio" name="exit_row" value="{x}"{" checked" if x == parking.EXIT_ROW else ""}>'
                     f"<span>Row {x}</span></label>" for x in "ABC")
     return f"""<form method="post" action="/settings">
-<section><h2>When each class ends</h2><p class="soft">Clear a name to remove it. Use the empty lines to add one.</p>
+<section><h2>When each class ends</h2><p class="soft">Change a name to rename it: its old entries move to
+the new name. Clear a name to remove it. Use the empty lines to add a new one.</p>
 <div class="pairs">{departments}</div></section>
 <section><h2>How many bikes fit in each row</h2><p class="soft">Use 0 to close a row.</p>
 <div class="scroll"><table class="sizes"><tr><th></th>{"".join(f"<th>Row {x}</th>" for x in parking.ROW_SIZES)}</tr>{rows}</table></div>
@@ -338,13 +366,36 @@ def do_reply(get):
 
 
 def do_settings(get):
+    renamed = {old: new.strip() for old, new in zip(get.all("was"), get.all("name")) if old and new.strip() not in ("", old)}
     parking.save_settings(zip(get.all("name"), get.all("time")),
-                          {row: get(row) for row in parking.SIZES}, get("exit_row"))
+                          {row: get(row) for row in parking.SIZES}, get("exit_row"), renamed)
     return "/settings", "Settings saved"
 
 
+def do_end_day(get):
+    return "/", f"{parking.end_day()} bikes marked as gone"
+
+
+def do_undo_end_day(get):
+    return "/", f"{parking.undo_end_day()} bikes are parked again"
+
+
 GUARD_ACTIONS = {"/park": do_park, "/out": do_out, "/undo": do_undo,
-                 "/reply": do_reply, "/settings": do_settings}
+                 "/reply": do_reply, "/settings": do_settings,
+                 "/end-day": do_end_day, "/undo-end-day": do_undo_end_day}
+
+
+def do_once(action, get):
+    """Do what the button does, unless this very form was already sent. Then give the same answer again."""
+    number = get("once")
+    if number and number in DONE:
+        return DONE[number]
+    answer = action(get)
+    if number:
+        DONE[number] = answer
+        while len(DONE) > 200:
+            del DONE[next(iter(DONE))]  # the oldest one
+    return answer
 
 
 class Form:
@@ -440,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.go("/login", error="Please sign in")
         try:
             with DATA_LOCK:
-                url, message = action(get)
+                url, message = do_once(action, get)
             self.go(url, ok=message)
         except ValueError as problem:
             self.go(path if path in GUARD_PAGES else "/", error=str(problem))
