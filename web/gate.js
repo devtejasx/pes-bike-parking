@@ -53,7 +53,8 @@ $("map").addEventListener("mouseover", e => {
 $("map").addEventListener("mouseleave", () => readout.textContent = hint);
 
 // Every 5 seconds, refresh the map and the table but not the boxes being typed in.
-setInterval(async () => {
+// The online demo turns this off, because nobody else can change a visitor's copy.
+if (document.body.dataset.refresh !== "off") setInterval(async () => {
   try {
     const answer = await fetch(location.pathname + location.search);
     const fresh = new DOMParser().parseFromString(await answer.text(), "text/html");

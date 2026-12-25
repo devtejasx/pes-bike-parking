@@ -1,0 +1,9 @@
+# only the demo goes online: no real data, photos, notes or chats
+/*
+!/api
+!/web
+!/app.py
+!/demo.py
+!/parking.py
+!/vercel.json
+**/__pycache__
