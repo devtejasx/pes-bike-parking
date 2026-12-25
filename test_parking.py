@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 import app
 import parking
+import simulate
 
 MORNING = datetime(2026, 1, 5, 7, 50)   # invented times, used only by tests
 AFTERNOON = datetime(2026, 1, 5, 13, 10)
@@ -19,7 +20,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.old_folder = parking.FOLDER
-        self.old_settings = parking.DEPARTMENTS, parking.SIZES, parking.EXIT_ROW
+        self.old_settings = parking.settings()
         parking.use_folder(self.folder.name)
 
     def tearDown(self):
@@ -38,42 +39,79 @@ class ParkingTests(Base):
         self.assertEqual(set(parking.SPOTS[:4]), {"G-D10", "G-D11", "F-D10", "F-D11"})
         self.assertEqual({s[2] for s in parking.SPOTS[-20:]}, {"E", "A", "C"})
 
-    def test_earlier_departments_are_nearer_the_exit(self):
-        starts = [start for _, start in parking.zones()]
-        self.assertEqual(starts, [0, 88, 176, 264, 352])
+    def bike(self, leaving):
+        return {"planned_out": leaving}
 
-    def test_both_floors_are_equally_near(self):
-        first_zone = parking.SPOTS[:88]
-        self.assertEqual(sum(1 for s in first_zone if s.startswith("G-")), 44)
+    def test_lines(self):
+        self.assertEqual(len(parking.LINES), 88)
+        self.assertEqual(sorted(spot for line in parking.LINES for spot in line), sorted(parking.SPOTS))
+        self.assertIn(["F-B06", "F-B07", "F-B08", "F-B09", "F-B10"], parking.LINES)
+        parking.use_settings(parking.DEPARTMENTS, {**parking.SIZES, "G-A": 7}, "B")
+        self.assertIn(["G-A06", "G-A07"], parking.LINES)   # a short last line
 
-    def test_changing_the_exit_row_moves_the_early_zone(self):
-        parking.use_settings(parking.DEPARTMENTS, parking.SIZES, "A")
-        self.assertIn(parking.SPOTS[0], ("G-D01", "F-D01"))
-        self.assertIn("G-A15", parking.SPOTS[:88])  # only 5 of row A when the exit is at B
-        self.assertNotIn("G-C05", parking.SPOTS[:88])
+    def test_a_line_is_filled_from_the_back(self):
+        line = parking.LINES[0]
+        self.assertEqual(parking.suggest("16:00", {}), line[4])
+        self.assertEqual(parking.suggest("15:00", {line[4]: self.bike("16:00")}), line[3])
+        self.assertEqual(parking.free_place(line, {line[1]: self.bike("16:00")}), line[0])
+        self.assertIsNone(parking.free_place(line, {line[0]: self.bike("16:00")}))   # nothing behind it can be reached
 
-    def test_leaving_time_beats_department(self):
-        self.assertEqual(parking.park("Law", "12:30", now=MORNING)["spot"], parking.SPOTS[0])
+    def test_never_in_front_of_a_bike_that_leaves_earlier(self):
+        first, second = parking.LINES[:2]
+        self.assertEqual(parking.suggest("16:00", {first[4]: self.bike("13:15")}), second[4])
+        self.assertEqual(parking.suggest("13:15", {first[4]: self.bike("13:15")}), second[4])   # the same time is a risk too
 
-    def test_sign_areas_cover_every_spot_once(self):
-        covered = [f"{floor}-{row}{n:02d}" for _, floors in parking.areas() for floor, rows in floors.items()
-                   for row, runs in rows.items() for a, b in runs for n in range(a, b + 1)]
-        self.assertEqual(sorted(covered), sorted(parking.SPOTS))
+    def test_early_leavers_go_in_front_of_the_next_to_leave(self):
+        first, second = parking.LINES[:2]
+        self.assertEqual(parking.suggest("14:00", {first[4]: self.bike("16:00"), second[4]: self.bike("15:00")}), second[3])
 
-    def test_sign_area_in_words(self):
-        first = parking.areas()[0][1]["G"]
-        self.assertEqual(parking.area_words("G", first), "row A 1-5, row B 1-14, row C 1-5, all of row D")
+    def test_when_every_line_blocks_someone_it_blocks_the_fewest(self):
+        taken = {line[4]: self.bike("13:15") for line in parking.LINES}
+        taken[parking.LINES[0][3]] = self.bike("13:15")
+        self.assertEqual(parking.suggest("16:00", taken), parking.LINES[1][3])
 
-    def test_taken_spot_is_skipped(self):
-        first = parking.suggest("13:15", {})
-        self.assertEqual(parking.suggest("13:15", {first}), parking.SPOTS[1])
+    def test_a_gap_behind_other_bikes_is_the_last_choice(self):
+        taken = {spot: self.bike("16:00") for spot in parking.SPOTS if spot != "G-A05"}
+        self.assertEqual(parking.suggest("13:15", taken), "G-A05")
+        self.assertIsNone(parking.suggest("13:15", {**taken, "G-A05": self.bike("16:00")}))
 
-    def test_goes_back_towards_exit_when_far_end_is_full(self):
-        start = parking.zones()[-1][1]
-        self.assertEqual(parking.suggest("16:00", set(parking.SPOTS[start:])), parking.SPOTS[start - 1])
+    def test_side_by_side_parking_uses_the_nearest_spot(self):
+        parking.use_settings(parking.DEPARTMENTS, parking.SIZES, "A", 1)
+        self.assertIn(parking.suggest("16:00", {}), ("G-D01", "F-D01"))   # the exit is at row A now
 
-    def test_everything_full(self):
-        self.assertIsNone(parking.suggest("13:00", set(parking.SPOTS)))
+    def test_sign_splits_the_departments(self):
+        self.assertEqual(parking.sign(), ("15:00", ["BTech", "BCA", "BBA"], ["Design", "Psychology", "Law"], 2))
+
+    def test_sign_uses_how_many_bikes_each_department_brings(self):
+        many = dict(BTech=300, BCA=30, BBA=30, Design=30, Psychology=30, Law=30)
+        parking.use_settings(parking.DEPARTMENTS, parking.SIZES, "B", 5, many)
+        split, front, back, places = parking.sign()
+        self.assertEqual((split, front, places), ("14:00", ["BTech"], 2))
+        many.update(BTech=30, Law=300)
+        parking.use_settings(parking.DEPARTMENTS, parking.SIZES, "B", 5, many)
+        self.assertEqual(parking.sign()[2:], (["Law"], 3))
+
+    def test_sign_learns_from_the_gate_log(self):
+        old = [dict(department=d, source="gate", date="2026-01-04", actual_out="") for d in ["Law"] * 90 + ["BTech"] * 10]
+        parking.clock = lambda: MORNING
+        self.addCleanup(setattr, parking, "clock", datetime.now)
+        self.assertEqual(parking.bikes_brought(old)["Law"], 90)
+        self.assertEqual(set(parking.bikes_brought(old[:99]).values()), {1})        # too few to trust
+        self.assertEqual(set(parking.bikes_brought([{**e, "source": "rider"} for e in old]).values()), {1})
+
+    def test_sign_time_is_easy_to_read(self):
+        for time in ("15:35", "15:40", "15:45"):
+            parking.add_reply("2026-01-04", "Design", "far", "07:50", "15:00", time, now=MORNING)
+        parking.use_settings({"BTech": "13:15", "Design": "15:00"}, parking.SIZES, "B")
+        self.assertEqual(parking.sign(parking.load())[0], "15:30")
+
+    def test_simulation_file_is_up_to_date(self):
+        rows = {(r["bikes"], r["line"], r["follow"], r["way"]): r for r in simulate.saved()}
+        self.assertEqual(len(rows), len(list(simulate.every_case())))
+        parking.use_folder(parking.HERE)
+        for way in ("No order, like today", list(simulate.WAYS)[-1]):
+            row = rows["300", "5", "1.0", way]
+            self.assertEqual(simulate.try_way(way), (float(row["moved"]), float(row["had_to_move"])))
 
     def test_park_and_leave(self):
         e = parking.park("BTech", now=MORNING)
@@ -92,7 +130,7 @@ class ParkingTests(Base):
 
     def test_choosing_a_spot_by_hand(self):
         e = parking.park("BTech", spot="F-C12", now=MORNING)
-        self.assertEqual((e["spot"], e["suggested_spot"]), ("F-C12", parking.SPOTS[0]))
+        self.assertEqual((e["spot"], e["suggested_spot"]), ("F-C12", parking.LINES[0][4]))
         for spot in ("F-C12", "F-C61", "Z-A01"):
             with self.assertRaises(ValueError):
                 parking.park("BTech", spot=spot, now=MORNING)
@@ -141,11 +179,11 @@ class ParkingTests(Base):
         parking.EARLY = "14:00"
         self.assertEqual(parking.moved_by_group(parking.load())[0], ("Left before 14:00", 1, 6.0))
 
-    def test_report_says_when_the_main_rule_is_in_doubt(self):
+    def test_report_says_when_parking_near_the_exit_did_not_help(self):
         near, far = [("near", "13:05", "3")] * 3, [("far", "13:05", "2")] * 3
-        self.assertFalse(self.add_trips(*near, *far[:2])["rule_in_doubt"])   # too few to say
-        self.assertTrue(self.add_trips(far[0])["rule_in_doubt"])
-        self.assertFalse(self.add_trips(*[("far", "13:05", "9")] * 3)["rule_in_doubt"])
+        self.assertFalse(self.add_trips(*near, *far[:2])["near_did_not_help"])   # too few to say
+        self.assertTrue(self.add_trips(far[0])["near_did_not_help"])
+        self.assertFalse(self.add_trips(*[("far", "13:05", "9")] * 3)["near_did_not_help"])
 
     def test_cancel_frees_the_space(self):
         e = parking.park("BTech", now=MORNING)
@@ -168,14 +206,14 @@ class ParkingTests(Base):
         parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00", "14:10", now=MORNING)
         parking.add_reply("2026-01-04", "BTech", "far", "07:50", "14:00", "14:10", now=MORNING)
         new = [("BTech", "13:15"), ("LLB", "16:00")]
-        parking.save_settings(new, parking.SIZES, "B", {"Law": "LLB"}, now=MORNING)
+        parking.save_settings(new, parking.SIZES, "B", renamed={"Law": "LLB"}, now=MORNING)
         entries, bad = parking.read_file()
         self.assertEqual(([e["department"] for e in entries], bad), (["LLB", "LLB", "BTech"], []))
 
     def test_swapping_two_names(self):
         parking.add_reply("2026-01-04", "Law", "far", "07:50", "14:00", now=MORNING)
         parking.add_reply("2026-01-04", "BTech", "far", "07:50", "14:00", now=MORNING)
-        parking.save_settings([("Law", "13:15"), ("BTech", "16:00")], parking.SIZES, "B", {"BTech": "Law", "Law": "BTech"}, now=MORNING)
+        parking.save_settings([("Law", "13:15"), ("BTech", "16:00")], parking.SIZES, "B", renamed={"BTech": "Law", "Law": "BTech"}, now=MORNING)
         self.assertEqual([e["department"] for e in parking.load()], ["BTech", "Law"])
 
     def test_removing_a_department_keeps_its_history(self):
@@ -254,9 +292,9 @@ class ParkingTests(Base):
         add("16:50")
         usual = parking.leaving_times(parking.load())
         self.assertEqual(usual["BTech"], "16:40")
-        self.assertEqual(parking.zone_number("16:40", usual), 4)
+        self.assertEqual(parking.group_number("16:40", usual), 4)
 
-    def test_early_leavers_today_do_not_move_the_zones(self):
+    def test_early_leavers_today_do_not_change_the_usual_time(self):
         parking.clock = lambda: AFTERNOON
         self.addCleanup(setattr, parking, "clock", datetime.now)
         for _ in range(3):
@@ -329,9 +367,9 @@ class WebsiteTests(Base):
     def test_end_of_day_button(self):
         guard = self.sign_in()
         self.ask("POST", "/park", {"department": "BTech"}, guard)
-        self.assertIn("Mark all 1 as gone", self.ask("GET", "/", cookie=guard)[3])
+        self.assertIn("Mark 1 bike as gone", self.ask("GET", "/", cookie=guard)[3])
         self.ask("POST", "/end-day", {"x": "1"}, guard)
-        self.assertIn("Undo end of day (1 bikes)", self.ask("GET", "/", cookie=guard)[3])
+        self.assertIn("Undo end of day (1 bike)", self.ask("GET", "/", cookie=guard)[3])
         self.ask("POST", "/undo-end-day", {"x": "1"}, guard)
         self.assertEqual(parking.load()[0]["actual_out"], "")
 
@@ -345,6 +383,23 @@ class WebsiteTests(Base):
         for path in ("/checkin", "/help", "/checkout", "/helped"):
             self.assertEqual(self.ask("POST", path, {"department": "BTech", "ticket": "1"})[0], 404)
         self.assertEqual(parking.load(), [])
+
+    def test_settings_page_saves_lines_and_bikes(self):
+        form = [("name", n) for n in parking.DEPARTMENTS] + [("time", t) for t in parking.DEPARTMENTS.values()]
+        form += [("brings", "40")] * 6 + list(parking.SIZES.items()) + [("exit_row", "B"), ("depth", "4")]
+        self.assertIn("saved", self.ask("POST", "/settings", form, self.sign_in())[1])
+        parking.load_settings()
+        self.assertEqual((parking.DEPTH, len(parking.LINES), parking.BIKES["Law"]), (4, 110, 40))
+        self.assertIn("error", self.ask("POST", "/settings", form[:-1] + [("depth", "0")], self.sign_in())[1])
+        self.assertIn("error", self.ask("POST", "/settings", [("brings", "")] + form, self.sign_in())[1])
+
+    def test_phone_shows_the_row_of_the_new_spot(self):
+        guard = self.sign_in()
+        self.ask("POST", "/park", {"department": "Law", "spot": "F-C12"}, guard)
+        shown = self.ask("GET", "/?in=1", cookie=guard)[3]
+        for key in ("F", "C"):
+            self.assertIn(f'id="see-{key}" checked', shown)
+        self.assertIn("First floor, row C, line 3, place 2 from the front", shown)
 
     def test_every_guard_page_opens(self):
         guard = self.sign_in()

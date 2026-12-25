@@ -4,6 +4,7 @@ A hosted copy cannot keep files, and strangers should not see each other's chang
 bikes are the same for everyone, and what one visitor changed is kept in a cookie in their browser.
 """
 import base64
+import csv
 import json
 import os
 import sys
@@ -23,21 +24,29 @@ import app  # noqa: E402
 import demo  # noqa: E402
 import parking  # noqa: E402
 
-app.DEMO = True
+app.use_demo()
 ONE_VISITOR = threading.Lock()  # parking.py keeps its data in one place, so one visitor at a time
 COOKIE_LIMIT = 3900             # browsers drop a cookie above 4096 bytes
 DAY_LASTS = 6 * 60 * 60         # after this a visitor gets a new day
-START = parking.DEPARTMENTS, parking.SIZES, parking.EXIT_ROW
+START = list(parking.settings())
+DATE = parking.COLUMNS.index("date")
+
+
+def rows_in_file(today):
+    """{id: row} from data.csv. Today's date is left blank, because every visitor starts on their own day."""
+    with open(parking.DATA_FILE, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))[1:]
+    return {row[0]: ["" if i == DATE and value == today else value for i, value in enumerate(row)] for row in rows}
+
 
 demo.fill(tempfile.mkdtemp(prefix="bike-parking-live-"))
-with open(parking.DATA_FILE, encoding="utf-8") as f:
-    HEADER, *BIKES = f.read().splitlines()
-MADE_ON = BIKES[0].split(",")[1]
+BIKES = rows_in_file(app.today())
 
 OLD_BANNER = "Demo with made-up bikes. Never submit this data."
 BANNER = ('Live demo with made-up bikes. Only you see what you change here. <a href="/restart">Start again</a><br>'
           'A student project, not an official PES University site. '
-          '<a href="https://github.com/devtejasx/pes-bike-parking">Code on GitHub</a>')
+          '<a href="https://github.com/devtejasx/pes-bike-parking">Code on GitHub</a> &middot; '
+          '<a href="/findings">What 20 real riders told me</a>')
 ABOUT = "Gives every bike a parking spot by when its rider leaves, so early leavers do not get blocked. Live demo."
 make_page = app.page
 
@@ -53,21 +62,18 @@ def page(*args):
 app.page = page
 
 
-def bikes_on(started):
-    """The made-up bikes, dated the day this visitor started."""
-    return [line.replace(MADE_ON, started.strftime("%Y-%m-%d"), 1) for line in BIKES]
-
-
 def pack(started):
-    """The cookie: when the day started, the settings, and only the lines that differ from the made-up bikes."""
-    with open(parking.DATA_FILE, encoding="utf-8") as f:
-        lines = f.read().splitlines()[1:]
-    first = bikes_on(started)
-    now, before = set(lines), set(first)
-    settings = parking.DEPARTMENTS, parking.SIZES, parking.EXIT_ROW
+    """The cookie: when the day started, the settings, and only what differs from the made-up bikes.
+
+    A made-up bike that changed is kept as {id: {column number: new value}}, a new bike as its whole row.
+    """
+    now = rows_in_file(started.strftime("%Y-%m-%d"))
+    changed = {id: {i: new for i, (new, old) in enumerate(zip(now[id], row)) if new != old}
+               for id, row in BIKES.items() if id in now}
+    settings = list(parking.settings())
     day = {"start": int(started.timestamp()), "settings": None if settings == START else settings,
-           "gone": [i for i, line in enumerate(first) if line not in now],
-           "new": [line for line in lines if line not in before]}
+           "gone": [id for id in BIKES if id not in now], "changed": {id: diff for id, diff in changed.items() if diff},
+           "new": [row for id, row in now.items() if id not in BIKES]}
     text = json.dumps(day, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(zlib.compress(text, 9)).decode()
 
@@ -75,36 +81,37 @@ def pack(started):
 def unpack(text):
     """The opposite of pack. Anything odd gives a new day. The limits stop a made-up cookie from doing harm."""
     try:
-        day = json.loads(zlib.decompressobj().decompress(base64.urlsafe_b64decode(text), 100_000))
+        day = json.loads(zlib.decompressobj().decompress(base64.urlsafe_b64decode(text), 200_000))
         started = datetime.fromtimestamp(int(day["start"]))
         if not timedelta(0) <= datetime.now() - started < timedelta(seconds=DAY_LASTS):
             raise ValueError("an old day")
-        gone, new = {int(i) for i in day["gone"]}, [str(line) for line in day["new"]]
+        rows = {id: list(row) for id, row in BIKES.items() if id not in day["gone"]}
+        for id, diff in day["changed"].items():
+            for column, value in diff.items():
+                rows[id][int(column)] = str(value)
+        rows.update({str(row[0]): [str(value) for value in row] for row in day["new"]})
         if day["settings"]:
-            departments, sizes, exit_row = day["settings"]
-            parking.save_settings(departments.items(), sizes, exit_row)  # checks every value
-        return started, gone, new
+            *checked, removed = day["settings"]
+            checked[0] = checked[0].items()
+            parking.use_settings(*parking.check_settings(*checked), [str(name) for name in removed])
+        return started, rows
     except Exception:  # noqa: BLE001  a broken cookie must never break the page
         parking.use_settings(*START)
-        return datetime.now(), set(), []
-
-
-def line_number(line):
-    first = line.split(",", 1)[0]
-    return int(first) if first.isdecimal() else 0
+        return datetime.now(), BIKES
 
 
 def open_day(text):
     """Set the parking up exactly as this visitor left it."""
-    for file in (parking.DATA_FILE, parking.SETTINGS_FILE):
-        if os.path.exists(file):
-            os.remove(file)
+    app.DONE.clear()  # one visitor's day is in their cookie, so nothing is remembered here
     parking.use_settings(*START)
     parking.clock = datetime.now
-    started, gone, new = unpack(text)
-    lines = [line for i, line in enumerate(bikes_on(started)) if i not in gone] + new
-    with open(parking.DATA_FILE, "w", encoding="utf-8") as f:
-        f.write("\n".join([HEADER, *sorted(lines, key=line_number)]) + "\n")
+    started, rows = unpack(text)
+    today = started.strftime("%Y-%m-%d")
+    with open(parking.DATA_FILE, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(parking.COLUMNS)
+        for id in sorted(rows, key=lambda id: int(id) if id.isdecimal() else 0):
+            writer.writerow([value or today if i == DATE else value for i, value in enumerate(rows[id])])
     opening = started.replace(hour=9, minute=30, second=0, microsecond=0)
     parking.clock = lambda: opening + (datetime.now() - started)  # like demo.py, the day starts at 9:30 AM
     return started

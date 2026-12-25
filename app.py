@@ -26,7 +26,7 @@ DONE = {}                      # forms already handled, so a double tap cannot s
 DATA_LOCK = threading.Lock()   # one change at a time, so two bikes cannot clash
 PIN_LOCK = threading.Lock()    # one PIN try at a time
 FILES = {"/style.css": "text/css", "/gate.js": "text/javascript", "/taps.js": "text/javascript"}
-COLOURS = 5                    # zones after the fifth are all grey
+COLOURS = 5                    # leaving times after the fifth are all grey
 
 
 def get_pin():
@@ -56,14 +56,18 @@ def nice_date(text):
 
 
 def spot_name(spot):
-    """F-B09 becomes 'First floor, row B, spot 9'. A rider's 'near' stays as it is."""
-    if spot in parking.RIDER_PLACES:
-        return spot
-    return f"{parking.FLOORS[spot[0]]}, row {spot[2]}, spot {int(spot[3:])}"
+    """F-B09 becomes 'First floor, row B, line 2, place 4 from the front'."""
+    line, place = divmod(int(spot[3:]) - 1, parking.DEPTH)
+    where = f"{parking.FLOORS[spot[0]]}, row {spot[2]}"
+    return f"{where}, spot {line + 1}" if parking.DEPTH == 1 else f"{where}, line {line + 1}, place {place + 1} from the front"
 
 
-def colour(zone):
-    return f"c{min(zone, COLOURS)}"
+def bikes(number):
+    return f"{number} bike" if number == 1 else f"{number} bikes"
+
+
+def colour(group):
+    return f"c{min(group, COLOURS)}"
 
 
 def once():
@@ -100,7 +104,7 @@ def page(path, body, query, guard):
 def bike_in_form(usual):
     now = parking.clock().strftime("%H:%M")
     departments = "".join(
-        f'<label class="tile {colour(parking.zone_number(usual[d], usual))}">'
+        f'<label class="tile {colour(parking.group_number(usual[d], usual))}">'
         f'<input type="radio" name="department" value="{escape(d)}" data-usual="{usual[d]}" required>'
         f"<span><b>{escape(d)}</b><small><i></i>{nice_time(usual[d])}</small></span></label>"
         for d in parking.DEPARTMENTS)
@@ -142,74 +146,80 @@ def last_action(entries, query):
     return '<div class="result"><h2>Park at</h2><div class="plate empty">?</div><p class="soft">The spot shows here.</p></div>', None
 
 
-def zone_of_spots(usual):
-    starts = [start for _, start in parking.zones(usual)]
-    return {spot: sum(1 for start in starts if start <= i) - 1 for i, spot in enumerate(parking.SPOTS)}
-
-
-def map_grid(floor, bar):
-    """Rows D, A, B, C and E laid out like the real floor. bar(spot) draws one spot."""
-    def row(letter):
-        size = parking.SIZES[f"{floor}-{letter}"]
-        bars = "".join(bar(f"{floor}-{letter}{n:02d}") for n in range(1, size + 1))
-        arrow = "<b>&larr; EXIT</b>" if letter == parking.EXIT_ROW else ""
-        return f'<div class="row row-{letter}"><small>Row {letter}</small><div>{bars}</div>{arrow}</div>'
-
-    return f'{row("D")}<div class="rows">{row("A")}{row("B")}{row("C")}</div>{row("E")}'
+def row_of_lines(floor, letter, cell):
+    """One row. Every column is a line of bikes with the front at the top."""
+    size = parking.SIZES[f"{floor}-{letter}"]
+    cells = "".join(cell(f"{floor}-{letter}{n:02d}") for n in range(1, size + 1))
+    exit_here = "<b>&larr; EXIT</b>" if letter == parking.EXIT_ROW else ""
+    return f'<div class="row row-{letter}"><small>Row {letter} {exit_here}</small><div class="lines">{cells}</div></div>'
 
 
 def floor_map(floor, taken, usual, last):
-    zone_of = zone_of_spots(usual)
-
-    def bar(spot):
+    def cell(spot):
         e = taken.get(spot)
         if not e:
-            return f'<i class="{colour(zone_of[spot])}" data-spot="{spot}"></i>'
+            return f'<i data-spot="{spot}"></i>'
         here = " here" if last and last["id"] == e["id"] else ""
-        return (f'<i class="{colour(parking.zone_number(e["planned_out"], usual))} full{here}" data-spot="{spot}" '
+        return (f'<i class="{colour(parking.group_number(e["planned_out"], usual))} full{here}" data-spot="{spot}" '
                 f'data-bike="{escape(e["department"])}, leaves {nice_time(e["planned_out"])}, in {nice_time(e["time_in"])}"></i>')
 
     total = sum(size for name, size in parking.SIZES.items() if name[0] == floor)
     parked = sum(1 for spot in taken if spot[0] == floor)
-    return f"""<section><div class="head"><h2>{parking.FLOORS[floor]}</h2><span>{parked} parked, {total - parked} empty</span></div>
+    rows = {letter: row_of_lines(floor, letter, cell) for letter in parking.ROW_SIZES}
+    return f"""<section class="floor-{floor}"><div class="head"><h2>{parking.FLOORS[floor]}</h2><span>{parked} parked, {total - parked} empty</span></div>
 <div class="scroll"><div class="map" role="img" aria-label="{parking.FLOORS[floor]}: {parked} of {total} spots taken">
-{map_grid(floor, bar)}</div></div></section>"""
+{rows["D"]}<div class="rows">{rows["A"]}{rows["B"]}{rows["C"]}</div>{rows["E"]}</div></div></section>"""
+
+
+def phone_choice(spot):
+    """On a phone there is room for one row, so these buttons choose which one. spot is shown first."""
+    def choices(name, options, chosen):
+        inputs = "".join(f'<input class="see" type="radio" name="{name}" id="see-{key}"{" checked" if key == chosen else ""}>'
+                         for key in options)
+        labels = "".join(f'<label for="see-{key}">{text}</label>' for key, text in options.items())
+        return inputs, f'<div class="modes sees">{labels}</div>'
+
+    floors, floor_labels = choices("see-floor", parking.FLOORS, spot[0])
+    rows, row_labels = choices("see-row", {letter: f"Row {letter}" for letter in parking.ROW_SIZES}, spot[2])
+    return floors + rows + floor_labels + row_labels
 
 
 # ---------- GATE SIGN: SO NOBODY HAS TO BE ASKED IN THE 8 AM RUSH ----------
 
 def sign_page(query):
-    usual = parking.leaving_times(parking.load())
-    zone_of = zone_of_spots(usual)
-    names = {}
-    for department, leaving in usual.items():
-        names.setdefault(leaving, []).append(department)
-    boxes = "".join(
-        f'<li class="{colour(i)}"><b>{escape(", ".join(names[leaving]))}</b><span>leaves {nice_time(leaving)}</span></li>'
-        for i, (leaving, _) in enumerate(parking.zones(usual)))
-    maps = "".join(
-        f'<h2>{name}</h2><div class="scroll"><div class="map" role="img" aria-label="{name}: the area for each colour">'
-        f"""{map_grid(floor, lambda spot: f'<i class="{colour(zone_of[spot])}"></i>')}</div></div>"""
-        for floor, name in parking.FLOORS.items())
-    return f"""<section class="noprint"><div class="head"><h2>Sign for the gate</h2>
+    split, front, back, places = parking.sign(parking.load())
+    head = """<section class="noprint"><div class="head"><h2>Sign for the gate</h2>
 <button class="plain" onclick="print()">Print</button></div>
-<p class="soft">Everyone comes for 8 AM, so riders can read this instead of being asked one by one.
-Before you put it up, check that the exit and the rows are drawn where they really are.</p></section>
-<section class="sign"><h1>Park in your department's colour</h1><ul>{boxes}</ul>{maps}
-<p>Leaving at a different time today? Use the colour for that time. Not sure? Ask the guard.</p></section>"""
+<p class="soft">Everyone comes for 8 AM, so riders can read this instead of being asked one by one. Before you put it up,
+check on the Settings page how many bikes stand in one line.</p></section>"""
+    if parking.DEPTH == 1:
+        return head + """<section class="sign"><h1>Park only in a marked spot</h1>
+<p>Keep the lane free, so that every bike can leave on its own. Not sure? Ask the guard.</p></section>"""
+    time = nice_time(split)
+    boxes = f"""<li class="back"><h2>Leaving at {time} or later?</h2><b>{escape(", ".join(back))}</b>
+<span>Park at the BACK of a line.</span></li>"""
+    if front:
+        boxes += f"""<li class="front"><h2>Leaving before {time}?</h2><b>{escape(", ".join(front))}</b>
+<span>Park in FRONT, where the back is already full.</span></li>"""
+    line = "".join(f'<i class="{"back" if n >= parking.DEPTH - places else "front"}"></i>' for n in range(parking.DEPTH))
+    return f"""{head}<section class="sign"><h1>Park by when you leave</h1><ul>{boxes}</ul>
+<div class="picture" role="img" aria-label="Lines of {parking.DEPTH} bikes. The last {places} places are for late leavers.">
+<small>FRONT, the way out</small><div class="lines" style="--deep:{parking.DEPTH}">{line * 12}</div><small>BACK</small></div>
+<p><b>Never more than {parking.DEPTH} bikes in one line.</b> Leaving at a different time today? Follow the time, not the
+department. Not sure? Ask the guard.</p></section>"""
 
 
 def end_of_day(entries):
     """The last job of the day. It has to be opened first, so it cannot be pressed by mistake."""
     still_in = sum(1 for e in entries if e["source"] == "gate" and not e["actual_out"])
     ended = sum(1 for e in entries if e["date"] == today() and e["actual_out"] == parking.UNKNOWN)
-    undo = f"""<form method="post" action="/undo-end-day"><button class="plain">Undo end of day ({ended} bikes)</button></form>""" if ended else ""
+    undo = f"""<form method="post" action="/undo-end-day"><button class="plain">Undo end of day ({bikes(ended)})</button></form>""" if ended else ""
     if not still_in:
         return f'<section><h2>End of day</h2><p class="soft">No bikes are waiting to be marked out.</p>{undo}</section>'
     return f"""<section><details{" open" if ended else ""}><summary>End of day</summary>
-<p>{still_in} bikes were never marked out. Press this when the parking is empty. Their leaving time is saved as
+<p>Not marked out yet: {bikes(still_in)}. Press this when the parking is empty. Their leaving time is saved as
 not known, because nobody wrote it down.</p>
-<form method="post" action="/end-day"><button class="go out">Mark all {still_in} as gone</button></form>{undo}</details></section>"""
+<form method="post" action="/end-day"><button class="go out">Mark {bikes(still_in)} as gone</button></form>{undo}</details></section>"""
 
 
 def gate_page(query):
@@ -220,8 +230,8 @@ def gate_page(query):
 
     inside = {d: sum(1 for e in taken.values() if e["department"] == d) for d in parking.DEPARTMENTS}
     leaving = "".join(
-        f'<tr><td class="{colour(parking.zone_number(t, usual))}"><i></i>{escape(d)}</td><td>{nice_time(t)}</td>'
-        f"<td>{parking.suggest(t, taken, usual) or 'Full'}</td><td>{inside[d]}</td></tr>"
+        f'<tr><td class="{colour(parking.group_number(t, usual))}"><i></i>{escape(d)}</td><td>{nice_time(t)}</td>'
+        f"<td>{parking.suggest(t, taken) or 'Full'}</td><td>{inside[d]}</td></tr>"
         for d, t in sorted(usual.items(), key=lambda item: item[1]))
     maps = "".join(floor_map(floor, taken, usual, last) for floor in parking.FLOORS)
 
@@ -230,8 +240,8 @@ def gate_page(query):
 <div class="modes"><label for="mode-in">Bike in</label><label for="mode-out">Bike out</label></div>
 {bike_in_form(usual)}{bike_out_form()}{result}</section>
 <section><h2>Who leaves when</h2><table id="leaving-table"><tr><th>Course</th><th>Ends</th><th>Next spot</th><th>Inside</th></tr>{leaving}</table></section>{end_of_day(entries)}</div>
-<div class="side"><div id="map" class="side">{maps}</div>
-<p id="readout" class="soft">Solid means a bike is parked. Pale means empty. The colour shows when that zone leaves.</p></div></div>
+<div class="side">{phone_choice(last["spot"] if last else parking.SPOTS[0])}<div id="map" class="side" style="--deep:{parking.DEPTH}">{maps}</div>
+<p id="readout" class="soft">Every column is a line of {parking.DEPTH} bikes, front at the top. A colour is a parked bike and shows when it leaves. Grey is empty.</p></div></div>
 <script src="/gate.js"></script>"""
 
 
@@ -267,8 +277,8 @@ def history_page(query):
                           for n, count, value in r["departments"])
     groups = "".join(f"<tr><td>{name.replace(parking.EARLY, nice_time(parking.EARLY))}</td><td>{count}</td><td>{moved}</td></tr>"
                      for name, count, moved in r["groups"] if count)
-    doubt = ('<p class="msg warn">Bikes near the exit were not easier to take out. Test the main rule more.</p>'
-             if r["rule_in_doubt"] else "")
+    doubt = ('<p class="soft">Parking near the exit did not help, so the tool looks at who stands in front of whom instead.</p>'
+             if r["near_did_not_help"] else "")
     findings = (f"<section><h2>Bikes moved, on average</h2><table><tr><th>Group</th><th>Entries</th><th>Bikes moved</th></tr>"
                 f"{groups}</table>{doubt}</section>") if groups else ""
     def left(e):
@@ -309,7 +319,9 @@ def reply_page(query):
 
 def settings_page(query):
     departments = "".join(
-        f'<input type="hidden" name="was" value="{escape(name)}"><input name="name" value="{escape(name)}" aria-label="Department"><input type="time" name="time" value="{t}" aria-label="Class ends">'
+        f'<input type="hidden" name="was" value="{escape(name)}"><input name="name" value="{escape(name)}" aria-label="Department">'
+        f'<input type="time" name="time" value="{t}" aria-label="Class ends">'
+        f'<input name="brings" value="{parking.BIKES.get(name, "")}" inputmode="numeric" aria-label="Bikes it brings">'
         for name, t in [*parking.DEPARTMENTS.items(), ("", ""), ("", "")])
     rows = "".join(
         f"<tr><th>{name}</th>" + "".join(
@@ -321,10 +333,14 @@ def settings_page(query):
     return f"""<form method="post" action="/settings">
 <section><h2>When each class ends</h2><p class="soft">Change a name to rename it: its old entries move to
 the new name. Clear a name to remove it. Use the empty lines to add a new one.</p>
-<div class="pairs">{departments}</div></section>
+<div class="pairs"><b>Department</b><b>Class ends</b><b>Bikes</b>{departments}</div>
+<p class="soft">Bikes is about how many bikes each department brings. It decides who goes in front and who goes at the back
+on the gate sign. Leave all of them blank if you do not know.</p></section>
 <section><h2>How many bikes fit in each row</h2><p class="soft">Use 0 to close a row.</p>
 <div class="scroll"><table class="sizes"><tr><th></th>{"".join(f"<th>Row {x}</th>" for x in parking.ROW_SIZES)}</tr>{rows}</table></div>
-<fieldset><legend>Which row is level with the exit?</legend><div class="tiles">{exits}</div></fieldset></section>
+<fieldset><legend>Which row is level with the exit?</legend><div class="tiles">{exits}</div></fieldset>
+<label>How many bikes stand in one line, one behind the other? <input name="depth" value="{parking.DEPTH}" inputmode="numeric" required></label>
+<p class="soft">Use 1 if every bike can leave without moving another one.</p></section>
 <button class="go">Save settings</button></form>"""
 
 
@@ -368,16 +384,17 @@ def do_reply(get):
 def do_settings(get):
     renamed = {old: new.strip() for old, new in zip(get.all("was"), get.all("name")) if old and new.strip() not in ("", old)}
     parking.save_settings(zip(get.all("name"), get.all("time")),
-                          {row: get(row) for row in parking.SIZES}, get("exit_row"), renamed)
+                          {row: get(row) for row in parking.SIZES}, get("exit_row"), get("depth") or parking.DEPTH,
+                          {name.strip(): count for name, count in zip(get.all("name"), get.all("brings"))}, renamed)
     return "/settings", "Settings saved"
 
 
 def do_end_day(get):
-    return "/", f"{parking.end_day()} bikes marked as gone"
+    return "/", f"{bikes(parking.end_day())} marked as gone"
 
 
 def do_undo_end_day(get):
-    return "/", f"{parking.undo_end_day()} bikes are parked again"
+    return "/", f"{bikes(parking.undo_end_day())} parked again"
 
 
 GUARD_ACTIONS = {"/park": do_park, "/out": do_out, "/undo": do_undo,
@@ -515,8 +532,16 @@ def wifi_address():
             return "YOUR-COMPUTER-ADDRESS"
 
 
-def main():
+def use_demo():
+    """Skip the PIN, show the banner and add the page with the real findings."""
     global DEMO
+    import findings
+    DEMO = True
+    GUARD_LINKS.append(("/findings", "Real findings"))
+    GUARD_PAGES["/findings"] = lambda query: findings.PAGE
+
+
+def main():
     parser = argparse.ArgumentParser(description="PES bike parking website")
     parser.add_argument("--share", action="store_true", help="let Suraj open it on a phone on the same Wi-Fi")
     parser.add_argument("--open", action="store_true", help="open it in the browser")
@@ -527,7 +552,7 @@ def main():
     port = args.port or (DEMO_PORT if args.demo else PORT)
     if args.demo:
         import demo
-        DEMO = True
+        use_demo()
         demo.fill(tempfile.mkdtemp(prefix="bike-parking-demo-"))
     try:
         server = Server(("0.0.0.0" if args.share else "127.0.0.1", port), Handler)

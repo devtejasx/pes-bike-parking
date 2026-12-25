@@ -1,9 +1,13 @@
-# only the demo goes online: no real data, photos, notes or chats
+# only the demo goes online: no photos, notes or chats. data.csv is used for the findings page
 /*
 !/api
 !/web
 !/app.py
+!/data.csv
 !/demo.py
+!/findings.py
 !/parking.py
+!/simulate.py
+!/simulation.csv
 !/vercel.json
 **/__pycache__

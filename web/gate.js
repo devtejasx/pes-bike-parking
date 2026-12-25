@@ -29,9 +29,14 @@ function choose(spot) {
   }
   mark();
 }
+// Typing f b9 means F-B09.
+function tidy(typed) {
+  const [, floor, row, number] = typed.toUpperCase().match(/^\W*([GF])\W*([A-E])\W*(\d{1,2})\W*$/) || [];
+  return number ? `${floor}-${row}${number.padStart(2, "0")}` : "";
+}
 function mark() {
   document.querySelectorAll("#map .picked").forEach(i => i.classList.remove("picked"));
-  const spot = $("mode-out").checked ? outForm.elements.spot.value : chosen;
+  const spot = $("mode-out").checked ? tidy(outForm.elements.spot.value) : chosen;
   if (spot) document.querySelector(`#map [data-spot="${CSS.escape(spot)}"]`)?.classList.add("picked");
 }
 $("map").addEventListener("click", e => {
@@ -43,9 +48,16 @@ $("map").addEventListener("click", e => {
     $("leaving").textContent = bike;
     mark();
   } else choose(spot === chosen ? "" : spot);
+  $(bike ? "leaving" : "chosen").scrollIntoView({ block: "nearest" });  // on a phone the form is above the map
 });
 for (const id of ["mode-in", "mode-out"]) $(id).addEventListener("change", mark);
-outForm.elements.spot.addEventListener("input", () => $("leaving").textContent = "");
+outForm.elements.spot.addEventListener("input", () => {
+  const spot = tidy(outForm.elements.spot.value);
+  const box = spot && document.querySelector(`#map [data-spot="${spot}"]`);
+  $("leaving").textContent = box ? box.dataset.bike || "No bike is parked there" : "";
+  if (box) $("see-" + spot[0]).checked = $("see-" + spot[2]).checked = true;  // a phone shows one row
+  mark();
+});
 $("map").addEventListener("mouseover", e => {
   const { spot, bike } = e.target.dataset;
   readout.textContent = spot ? `${spot}: ${bike || "empty"}` : hint;

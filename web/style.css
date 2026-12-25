@@ -2,13 +2,14 @@
   --page: #f1f4f3; --ink: #1a211f; --soft: #5c6865; --line: #d5dcd9; --edge: #89948f;
   --go: #14633f; --out: #9a3412; --yellow: #ffd21f; --bad: #a3212f; --focus: #2464c6;
 }
-/* One colour per leaving time, nearest the exit first. --c is a parked bike, --p an empty spot. */
-.c0 { --c: #17804f; --p: #cde5d9; } .c1 { --c: #2464c6; --p: #d2e1f6; } .c2 { --c: #d9780f; --p: #f9e2c9; }
-.c3 { --c: #8a43b8; --p: #e7d9f1; } .c4 { --c: #c4314e; --p: #f5d5dc; } .c5 { --c: #5b6764; --p: #dfe3e1; }
+/* One colour per leaving time, the earliest first */
+.c0 { --c: #17804f; } .c1 { --c: #2464c6; } .c2 { --c: #b45f06; }
+.c3 { --c: #8a43b8; } .c4 { --c: #c4314e; } .c5 { --c: #5b6764; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.45 Inter, "Segoe UI", system-ui, sans-serif; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0; }
 h2 { font-size: 18px; margin: 0; }
 p { margin: 8px 0; }
 small, .soft { color: var(--soft); }
@@ -83,48 +84,67 @@ th { font-size: 14px; color: var(--soft); }
 th, td { padding: 9px 8px 9px 0; text-align: left; border-bottom: 1px solid var(--line); }
 .list th, .list td { white-space: nowrap; padding-right: 18px; }
 
-/* The map: row D, then rows A, B and C, then row E */
+/* The map: row D, then rows A, B and C, then row E. Inside a row every column is a line of bikes */
 .scroll { overflow-x: auto; }
-.map { display: grid; grid-template-columns: 38px minmax(0, 1fr) 38px; gap: 14px; min-width: 720px; margin-top: 12px; }
-.row > small { display: block; font-size: 13px; color: var(--ink); white-space: nowrap; }
-.row > div { display: flex; gap: 2px; margin-top: 3px; }
-.row > b { font-size: 13px; }
-.rows { display: grid; grid-template-rows: repeat(3, 1fr); }
-.rows .row { min-height: 88px; } .rows .row:last-child { min-height: 58px; }
-.rows .row i { flex: 1; height: 34px; max-width: 24px; }
-.row-D, .row-E { display: flex; flex-direction: column; }
-.row-D > div, .row-E > div { flex: 1; flex-direction: column; }
-.row-D i, .row-E i { flex: 1; min-height: 7px; }
-.map i { border-radius: 2px; background: var(--p); cursor: pointer; }
+.map { display: grid; grid-template-columns: 4fr 12fr 4fr; gap: 20px; min-width: 640px; margin-top: 12px; padding: 0 4px 6px; }
+.row { display: flex; flex-direction: column; }
+.row > small { font-size: 13px; color: var(--ink); white-space: nowrap; }
+.rows { display: grid; gap: 14px; }
+.lines { flex: 1; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--deep), minmax(13px, 1fr)); grid-auto-columns: minmax(0, 1fr); gap: 2px 6px; margin-top: 4px; }
+.lines i { border-radius: 3px; background: #dbe1df; }
+.map i { cursor: pointer; }
 .map i.full { background: var(--c); }
+.see, .sees { display: none; }
 .map i:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 .map i.here, .map i.picked { outline: 3px solid #111; outline-offset: 1px; position: relative; z-index: 1; }
 #readout { margin: 0; min-height: 24px; }
 
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stats b { display: block; font-size: 28px; line-height: 1.2; }
-.pairs { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 4px 12px; max-width: 480px; }
+.pairs { display: grid; grid-template-columns: minmax(0, 1fr) 140px 90px; gap: 4px 12px; max-width: 600px; margin-top: 12px; }
 .sizes { min-width: 480px; } .sizes th { white-space: nowrap; } .sizes td { border: 0; } .sizes input { margin: 0; }
 .login { max-width: 380px; margin: 40px auto; }
 
-/* The gate sign: every spot in its full zone colour, on one A4 page */
-.sign h1 { margin: 0 0 12px; font-size: 34px; line-height: 1.15; }
-.sign ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 12px; padding: 0; list-style: none; }
-.sign li { padding: 8px 12px; border: 2px solid var(--c); border-left-width: 14px; border-radius: 6px; }
-.sign li b { display: block; font-size: 20px; line-height: 1.2; }
-.sign h2 { margin-top: 14px; } .sign .map i { background: var(--c); cursor: default; }
+/* The gate sign: two groups, on one A4 page. Dark and light, so it also works in black and white */
+.sign h1 { margin: 0 0 16px; font-size: 40px; line-height: 1.15; }
+.sign ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.sign li { padding: 18px 20px; border: 3px solid #17395c; border-radius: 10px; }
+.sign li h2 { font-size: 24px; } .sign li b { display: block; margin: 6px 0; font-size: 20px; } .sign li span { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.sign .back { color: #fff; background: #17395c; } .sign .front { color: var(--ink); background: var(--yellow); }
+.picture { margin: 20px 0 12px; } .picture small { display: block; font-weight: 600; color: var(--ink); }
+.picture .lines { grid-template-rows: repeat(var(--deep), 24px); margin: 6px 0; }
+
+/* Real findings: one bar for each group, with its number at the end */
+.bars { display: grid; grid-template-columns: minmax(120px, 270px) minmax(0, 1fr); gap: 10px 14px; align-items: center; margin: 14px 0; }
+.bars div { display: flex; align-items: center; gap: 8px; padding-right: 48px; min-height: 28px; border-left: 1px solid var(--edge); }
+.bars i { flex: none; height: 20px; border-radius: 0 4px 4px 0; background: #6b7f94; } .bars i.now { background: var(--go); }
+li { margin: 4px 0; }
 @page { size: A4 landscape; margin: 10mm; }
 @media print {
   header, .demo, .msg, .noprint { display: none; }
   body { background: #fff; } main { max-width: none; padding: 0; } section { padding: 0; border: 0; }
   .sign { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .sign h1 { font-size: 30px; margin-bottom: 8px; } .sign h2 { margin: 8px 0 0; } .sign p { margin: 8px 0 0; }
-  .sign .map { margin-top: 2px; } .sign .rows .row { min-height: 62px; } .sign .rows .row:last-child { min-height: 48px; }
-  .sign .rows i { height: 28px; } .sign .row-D > div, .sign .row-E > div { gap: 1px; } .sign .row-D i, .sign .row-E i { min-height: 5px; }
+  .sign ul { grid-template-columns: 1fr 1fr; } .sign h1 { font-size: 48px; } .sign p { font-size: 20px; }
 }
 
 @media (max-width: 1080px) { .gate { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) {
   main, header { padding: 12px; } .demo { padding: 8px 12px; } section { padding: 14px; }
   nav a { padding: 8px 10px; } .stats { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .pairs { grid-template-columns: minmax(0, 1fr) 118px 64px; gap: 4px 8px; }
+  .bars { grid-template-columns: minmax(0, 1fr); gap: 2px; } .bars div { margin-bottom: 10px; }
+
+  /* One floor and one row at a time, with the spot number in every box */
+  .sees { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; grid-template-columns: none; }
+  .sees label { padding: 11px 2px; font-size: 15px; }
+  #see-G:checked ~ .sees [for=see-G], #see-F:checked ~ .sees [for=see-F], #see-A:checked ~ .sees [for=see-A], #see-B:checked ~ .sees [for=see-B],
+  #see-C:checked ~ .sees [for=see-C], #see-D:checked ~ .sees [for=see-D], #see-E:checked ~ .sees [for=see-E] { background: #fff; box-shadow: 0 1px 3px #0003; }
+  .see { display: block; position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
+  .see:focus-visible ~ .sees { outline: 3px solid var(--focus); }
+  #see-G:checked ~ #map .floor-F, #see-F:checked ~ #map .floor-G, #see-A:checked ~ #map .row:not(.row-A), #see-B:checked ~ #map .row:not(.row-B),
+  #see-C:checked ~ #map .row:not(.row-C), #see-D:checked ~ #map .row:not(.row-D), #see-E:checked ~ #map .row:not(.row-E) { display: none; }
+  .map { display: block; min-width: 0; }
+  .map .lines { counter-reset: spot; grid-template-rows: repeat(var(--deep), 38px); grid-auto-columns: minmax(22px, 1fr); gap: 2px 3px; }
+  .map .lines i { counter-increment: spot; display: grid; place-content: center; font: 600 12px/1 "Segoe UI", system-ui, sans-serif; }
+  .map .lines i::after { content: counter(spot); } .map .lines i.full { color: #fff; }
 }

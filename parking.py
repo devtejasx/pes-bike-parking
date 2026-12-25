@@ -21,6 +21,9 @@ DEPARTMENTS = {
 
 FLOORS = {"G": "Ground floor", "F": "First floor"}
 
+# How many bikes each department brings, like {"BTech": 120, ...}. Empty means not known yet.
+BIKES = {}
+
 # How many bikes fit in each row, by eye, not counted yet. The same on both floors.
 #
 #         D  AAAAAAAAAAAAAAAAAAAA  E
@@ -29,11 +32,17 @@ FLOORS = {"G": "Ground floor", "F": "First floor"}
 #
 ROW_SIZES = {"A": 60, "B": 60, "C": 60, "D": 20, "E": 20}
 
+# A row is made of lines. In a line, bikes stand one behind the other, so only the front one can
+# leave freely. With 5 bikes in a line, spots 1 to 5 are the first line: 1 is the front, 5 the back.
+# ASSUMPTION, NOT CHECKED YET. Use 1 if every bike can leave on its own.
+DEPTH = 5
+
 # Which row is level with the exit: A, B or C. ASSUMPTION, NOT CHECKED YET.
 EXIT_ROW = "B"
 
 MIN_ENTRIES = 20  # the report warns when there are fewer than this
 MIN_TO_LEARN = 3  # real leaving times needed before we trust them over the timetable
+MIN_TO_SIZE = 100  # bikes logged at the gate before we trust them for how many each department brings
 EARLY = "15:00"   # the report compares people who left before this with people who left later
 
 
@@ -60,8 +69,17 @@ def make_spots():
     return [name for _, name in sorted(spots, key=lambda spot: spot[0])]
 
 
+def make_lines():
+    """Every line as a list of spots from front to back, THE LINE NEAREST THE EXIT FIRST."""
+    lines = [[f"{row}{n:02d}" for n in range(first, min(first + DEPTH, size + 1))]
+             for row, size in SIZES.items() for first in range(1, size + 1, DEPTH)]
+    order = {spot: i for i, spot in enumerate(SPOTS)}
+    return sorted(lines, key=lambda line: order[line[0]])
+
+
 SIZES = {f"{floor}-{row}": size for floor in FLOORS for row, size in ROW_SIZES.items()}
 SPOTS = make_spots()
+LINES = make_lines()
 REMOVED = []            # departments taken off the list. Their old entries still count
 SETTINGS_PROBLEM = ""   # what the pages say when settings.json cannot be used
 
@@ -81,10 +99,17 @@ use_folder(os.environ.get("PARKING_FOLDER", HERE))
 clock = datetime.now  # the demo replaces this
 
 
-def use_settings(departments, sizes, exit_row, removed=()):
-    global DEPARTMENTS, SIZES, EXIT_ROW, REMOVED, SPOTS
-    DEPARTMENTS, SIZES, EXIT_ROW, REMOVED = dict(departments), dict(sizes), exit_row, list(removed)
+def use_settings(departments, sizes, exit_row, depth=5, bikes=(), removed=()):
+    global DEPARTMENTS, SIZES, EXIT_ROW, DEPTH, BIKES, REMOVED, SPOTS, LINES
+    DEPARTMENTS, SIZES, EXIT_ROW = dict(departments), dict(sizes), exit_row
+    DEPTH, BIKES, REMOVED = depth, dict(bikes), list(removed)
     SPOTS = make_spots()
+    LINES = make_lines()
+
+
+def settings():
+    """What use_settings needs to put everything back."""
+    return DEPARTMENTS, SIZES, EXIT_ROW, DEPTH, BIKES, REMOVED
 
 
 def load_settings():
@@ -96,14 +121,15 @@ def load_settings():
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             saved = json.load(f)
-        times, counts = check_settings(saved["departments"].items(), saved["sizes"], saved["exit_row"])
-        use_settings(times, counts, saved["exit_row"], [str(name) for name in saved.get("removed", [])])
+        checked = check_settings(saved["departments"].items(), saved["sizes"], saved["exit_row"],
+                                 saved.get("depth", 5), saved.get("bikes", {}))
+        use_settings(*checked, [str(name) for name in saved.get("removed", [])])
     except (ValueError, KeyError, TypeError, AttributeError):  # half a file, or edited by hand
         SETTINGS_PROBLEM = "settings.json is damaged, so the starting settings are in use. Check them and press Save settings."
 
 
-def check_settings(departments, sizes, exit_row):
-    """Return ({name: time}, {row: size}), or raise ValueError saying what is wrong."""
+def check_settings(departments, sizes, exit_row, depth=5, bikes=()):
+    """Return clean settings in the order use_settings wants, or raise ValueError saying what is wrong."""
     times, counts = {}, {}
     for name, time in departments:
         name = name.strip()
@@ -120,16 +146,25 @@ def check_settings(departments, sizes, exit_row):
         raise ValueError("At least one department and one spot are needed")
     if exit_row not in ("A", "B", "C"):
         raise ValueError("Choose which row is level with the exit")
-    return times, counts
+    if not str(depth).strip().isdecimal() or not 1 <= int(depth) <= 20:
+        raise ValueError("Bikes in one line must be a number from 1 to 20")
+    brought = {name: clean_count(dict(bikes).get(name, ""), f"Bikes from {name}", 9999) for name in times}
+    if any(brought.values()) and not all(brought.values()):
+        raise ValueError("Type how many bikes every department brings, or leave them all blank")
+    brought = {name: int(count) for name, count in brought.items() if count}
+    if brought and not sum(brought.values()):
+        raise ValueError("At least one department must bring bikes")
+    return times, counts, exit_row, int(depth), brought
 
 
-def save_settings(departments, sizes, exit_row, renamed=None, now=None):
+def save_settings(departments, sizes, exit_row, depth=5, bikes=(), renamed=None, now=None):
     """departments is [(name, time)], sizes is {"G-A": "60", ...}. A row with 0 is closed.
 
+    depth is how many bikes stand in one line. bikes is {department: how many it brings}, or empty.
     renamed is {old name: new name}. Old entries move to the new name, so no history is lost.
     """
     global SETTINGS_PROBLEM
-    times, counts = check_settings(departments, sizes, exit_row)
+    times, counts, exit_row, depth, brought = check_settings(departments, sizes, exit_row, depth, bikes)
     renamed = {old: new for old, new in (renamed or {}).items() if old in DEPARTMENTS and new in times}
     entries = load()
     for e in entries:
@@ -144,8 +179,8 @@ def save_settings(departments, sizes, exit_row, renamed=None, now=None):
         save(entries)  # before the new names are used, so the old rows are still understood
     gone = {*REMOVED, *DEPARTMENTS} - set(times) - set(renamed)
     write_safely(SETTINGS_FILE, json.dumps({"departments": times, "sizes": counts, "exit_row": exit_row,
-                                            "removed": sorted(gone)}, indent=2))
-    use_settings(times, counts, exit_row, sorted(gone))
+                                            "depth": depth, "bikes": brought, "removed": sorted(gone)}, indent=2))
+    use_settings(times, counts, exit_row, depth, brought, sorted(gone))
     SETTINGS_PROBLEM = ""
 
 
@@ -226,14 +261,14 @@ def clean_time(text, name):
         raise ValueError(f"{name} must be a time like 13:30")
 
 
-def clean_count(text, name):
+def clean_count(text, name, limit=MAX_COUNT):
     text = str(text).strip()
     if text == "":
         return ""  # unknown stays blank, it does not become 0
     if not text.isdecimal():
         raise ValueError(f"{name} must be a whole number")
-    if int(text) > MAX_COUNT:
-        raise ValueError(f"{name} is too big ({text}). The limit is {MAX_COUNT}")
+    if int(text) > limit:
+        raise ValueError(f"{name} is too big ({text}). The limit is {limit}")
     return str(int(text))
 
 
@@ -304,58 +339,79 @@ def taken_spots(entries, today):
     return {e["spot"]: e for e in parked_now(entries, today)}
 
 
-def zones(usual=None):
-    """[(leaving time, index of its first spot in SPOTS)], nearest the exit first.
-
-    The spots are cut into equal parts, one per department leaving time.
-    The earliest leaving time gets the part nearest the exit.
-    """
+def group_number(leaving, usual=None):
+    """0 for the earliest leaving time, then 1 and so on. The pages use it to pick a colour."""
     times = sorted(set((usual or DEPARTMENTS).values()))
-    return [(time, i * len(SPOTS) // len(times)) for i, time in enumerate(times)]
-
-
-def areas(usual=None):
-    """[(leaving time, {floor: {row: [[first, last], ...]}})]: the part of each row a zone covers."""
-    starts = zones(usual)
-    ends = [start for _, start in starts[1:]] + [len(SPOTS)]
-    result = []
-    for (time, start), end in zip(starts, ends):
-        floors = {floor: {} for floor in FLOORS}
-        for spot in sorted(SPOTS[start:end]):
-            number, runs = int(spot[3:]), floors[spot[0]].setdefault(spot[2], [])
-            if runs and runs[-1][1] == number - 1:
-                runs[-1][1] = number
-            else:
-                runs.append([number, number])
-        result.append((time, floors))
-    return result
-
-
-def area_words(floor, rows):
-    """{'A': [[1, 5]], 'D': [[1, 20]]} becomes 'row A 1-5, all of row D'."""
-    words = []
-    for row, runs in rows.items():
-        if runs == [[1, SIZES[f"{floor}-{row}"]]]:
-            words.append(f"all of row {row}")
-        else:
-            words.append(f"row {row} " + " and ".join(f"{a}-{b}" if a != b else str(a) for a, b in runs))
-    return ", ".join(words) or "no space"
-
-
-def zone_number(leaving, usual=None):
-    """0 for the earliest zone. A bike goes with the first zone that leaves at its time or later."""
-    times = [time for time, _ in zones(usual)]
     return min(sum(1 for t in times if t < leaving), len(times) - 1)
 
 
-def suggest(leaving, taken, usual=None):
-    """The best empty spot, or None when everything is full."""
-    start = zones(usual)[zone_number(leaving, usual)][1]
-    # First try further from the exit, then come back towards the exit.
-    for spot in SPOTS[start:] + SPOTS[:start][::-1]:
-        if spot not in taken:
-            return spot
-    return None
+def free_place(line, taken):
+    """The place furthest back that a new bike can still reach. None if the front is already taken."""
+    place = None
+    for spot in line:
+        if spot in taken:
+            break
+        place = spot
+    return place
+
+
+def suggest(leaving, taken):
+    """The best empty spot, or None when everything is full. taken is {spot: the bike in it}.
+
+    A bike should not stand in front of one that leaves earlier. So take the line where it blocks
+    the fewest bikes. One that leaves at the same time counts as half, because either can go first.
+    If lines are equal, take the one whose next bike leaves soonest after this one, so that lines
+    with room for early leavers are kept for them. Then take the line nearest the exit.
+    """
+    best = None
+    for rank, line in enumerate(LINES):
+        place = free_place(line, taken)
+        if not place:
+            continue
+        behind = [taken[spot]["planned_out"] for spot in line if spot in taken]
+        blocks = sum(1 if time < leaving else 0.5 if time == leaving else 0 for time in behind)
+        gap = abs(minutes(min(behind)) - minutes(leaving)) if behind else 24 * 60
+        if best is None or (blocks, gap, rank) < best[0]:
+            best = (blocks, gap, rank), place
+    if best:
+        return best[1]
+    # Every line is closed at the front. A gap further in is better than nothing.
+    return next((spot for spot in SPOTS if spot not in taken), None)
+
+
+# ---------- THE GATE SIGN ----------
+
+def bikes_brought(entries=()):
+    """{department: how many bikes it brings}. Suraj's numbers, else the bikes logged at the gate, else all equal."""
+    if BIKES:
+        return BIKES
+    today = clock().strftime("%Y-%m-%d")
+    logged = [e["department"] for e in entries if e["source"] == "gate" and e["date"] != today]
+    counts = {name: logged.count(name) for name in DEPARTMENTS}
+    return counts if sum(counts.values()) >= MIN_TO_SIZE else dict.fromkeys(DEPARTMENTS, 1)
+
+
+def sign(entries=()):
+    """What the sign says: (time, departments in front, departments at the back, places at the back of a line).
+
+    Riders cannot see when other bikes leave, so the sign uses two groups. The time that splits them
+    is the one that puts about half of all bikes in each group.
+    """
+    usual, bikes = leaving_times(entries), bikes_brought(entries)
+    total = sum(bikes.values())
+
+    def late(time):
+        return sum(bikes[d] for d in usual if usual[d] >= time) / total
+
+    times = sorted(set(usual.values()))
+    split = min(times[1:] or times, key=lambda time: abs(late(time) - 0.5))
+    before = max([time for time in times if time < split], default="00:00")
+    rounded = f"{split[:3]}{'30' if split[3:] >= '30' else '00'}"  # 15:30 is easier to read on a sign than 15:35
+    split = rounded if rounded > before else split
+    front = [d for d in sorted(usual, key=usual.get) if usual[d] < split]
+    back = [d for d in sorted(usual, key=usual.get) if usual[d] >= split]
+    places = min(max(round(DEPTH * late(split)), 1), max(DEPTH - 1, 1))
+    return split, front, back, places
 
 
 # ---------- ACTIONS ----------
@@ -376,7 +432,7 @@ def park(department, planned_out="", spot="", now=None):
         raise ValueError("Leaving time must be later than now. Please choose another time.")
 
     taken = taken_spots(entries, today)
-    suggested = suggest(leaving, taken, usual)
+    suggested = suggest(leaving, taken)
     if suggested is None:
         raise ValueError("Parking is full")
     spot = spot or suggested
@@ -523,8 +579,8 @@ def moved_by_group(entries):
     return result
 
 
-def rule_in_doubt(groups):
-    """True if bikes near the exit were not easier to take out. Then the main rule needs more testing."""
+def near_did_not_help(groups):
+    """True if bikes near the exit were not easier to take out than bikes far inside."""
     found = {name: (count, moved) for name, count, moved in groups}
     (near, near_moved), (far, far_moved) = found["Parked near the exit"], found["Parked far inside"]
     return min(near, far) >= MIN_TO_LEARN and near_moved >= far_moved
@@ -548,7 +604,7 @@ def report(entries):
         "average_wait": average(waits),
         "departments": departments,
         "groups": groups,
-        "rule_in_doubt": rule_in_doubt(groups),
+        "near_did_not_help": near_did_not_help(groups),
     }
 
 
@@ -570,16 +626,16 @@ def print_report():
         for name, count, moved in r["groups"]:
             if count:
                 print(f"  {name:24} {moved:4}   ({count} entries)")
-    if r["rule_in_doubt"]:
-        print("  WARNING: bikes near the exit were not easier to take out. Test the main rule more.")
-    print("\nWHERE EACH DEPARTMENT SHOULD PARK (numbers start at the exit)")
+    if r["near_did_not_help"]:
+        print("  Parking near the exit did not help, so the tool looks at who stands in front of whom instead.")
+    print("\nWHO LEAVES WHEN")
     usual = leaving_times(entries)
     for name, time in sorted(usual.items(), key=lambda item: item[1]):
-        why = "timetable" if time == DEPARTMENTS[name] else "real leaving times"
-        floors = areas(usual)[zone_number(time, usual)][1]
-        print(f"  {name}, leaves {time} ({why})")
-        for floor, rows in floors.items():
-            print(f"      {FLOORS[floor]}: {area_words(floor, rows)}")
+        print(f"  {name:12} {time}   ({'timetable' if time == DEPARTMENTS[name] else 'real leaving times'})")
+    split, front, back, places = sign(entries)
+    print("\nWHAT THE GATE SIGN SAYS")
+    print(f"  Leaving at {split} or later ({', '.join(back)}): park at the back of a line, in the last {places} of {DEPTH} places.")
+    print(f"  Leaving before {split} ({', '.join(front) or 'nobody'}): park in front, where the back is already full.")
 
 
 load_settings()
